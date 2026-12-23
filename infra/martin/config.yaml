@@ -1,0 +1,17 @@
+# Martin MVT Vector Tile Server configuration
+# Exposes PostGIS tables (districts, neighborhoods, infra_nodes, infra_edges, facilities)
+
+listen_addresses: '0.0.0.0:3000'
+keep_alive: 75
+
+postgres:
+  connection_string: ${DATABASE_URL}
+  pool_size: 20
+  default_srid: 4326
+  auto_publish:
+    tables:
+      from_schemas: public
+      clip_geom: true
+      buffer: 64
+      extent: 4096
+    functions: false

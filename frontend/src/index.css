@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #040812;
+    color: #e2e8f0;
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+}
+
+/* Futuristic glassmorphic command surfaces */
+.hud-glass {
+  background: linear-gradient(160deg, rgba(6, 13, 27, 0.86) 0%, rgba(4, 9, 20, 0.8) 100%);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(148, 226, 255, 0.08);
+}
+
+.hud-card {
+  background: linear-gradient(155deg, rgba(11, 22, 42, 0.72) 0%, rgba(6, 13, 27, 0.66) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  box-shadow: inset 0 1px 0 rgba(148, 226, 255, 0.05);
+}
+
+/* Custom sleek scrollbars */
+.hud-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.hud-scroll::-webkit-scrollbar-track {
+  background: rgba(8, 15, 30, 0.4);
+}
+
+.hud-scroll::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.25);
+  border-radius: 999px;
+}
+
+.hud-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.45);
+}
+
+/* Subtle scanline & corner accent for HUD polish */
+.hud-grid-bg {
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* MapLibre UI cleanup */
+.maplibregl-ctrl-attrib {
+  background: rgba(4, 9, 20, 0.55) !important;
+  color: rgba(148, 163, 184, 0.65) !important;
+  font-size: 10px !important;
+  backdrop-filter: blur(8px);
+  border-radius: 6px !important;
+  margin: 0 8px 6px 0 !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: rgba(56, 189, 248, 0.75) !important;
+}
