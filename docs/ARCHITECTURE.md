@@ -1,6 +1,6 @@
 # Sistem Mimarisi & Teknik Tasarım
 
-**İstanbul Dijital İkiz (Modüler Akıllı Şehir Kontrol Merkezi)**, tamamen Docker üzerinde çalışan 7 konteynerli, gerçek zamanlı coğrafi (GIS) ve simülasyon odaklı bir dijital ikiz platformudur.
+**Akıllı Şehir Dijital İkiz (`smart-city-digital-twin`)**, çekirdek koda dokunmadan yeni illerin bağımsız eklenti (`City-Pack`) olarak bağlanabildiği, tamamen Docker üzerinde çalışan 7 konteynerli, gerçek zamanlı coğrafi (GIS) ve simülasyon odaklı bir dijital ikiz platformudur.
 
 ---
 

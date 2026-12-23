@@ -39,7 +39,17 @@ export function App() {
   const appRootRef = useRef<HTMLDivElement | null>(null);
 
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
+  const cities = useCommandStore((s) => s.cities);
   const setCities = useCommandStore((s) => s.setCities);
+
+  useEffect(() => {
+    const city = cities.find((c) => c.slug === activeCitySlug);
+    if (city) {
+      document.title = `${city.name} Dijital İkiz — ${city.branding?.subtitle || 'Modüler Akıllı Şehir Kontrol Merkezi'}`;
+    } else {
+      document.title = 'Akıllı Şehir Dijital İkiz — Modüler Şehir Kontrol Merkezi';
+    }
+  }, [activeCitySlug, cities]);
   const activeModule = useCommandStore((s) => s.activeModule);
   const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
   const setLiveKpis = useCommandStore((s) => s.setLiveKpis);

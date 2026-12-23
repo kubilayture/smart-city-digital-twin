@@ -12,8 +12,8 @@ Bu projeye katkı sağlamak istediğiniz için teşekkürler! Platform, **Modül
 
 ```bash
 # 1. Repoyu klonlayın
-git clone https://github.com/kubilayture/istanbul-digital-twin.git
-cd istanbul-digital-twin
+git clone https://github.com/kubilayture/smart-city-digital-twin.git
+cd smart-city-digital-twin
 
 # 2. Ortam değişkenlerini hazırlayın
 cp .env.example .env
