@@ -1,128 +1,128 @@
 <div align="center">
 
-# 🏙️ Akıllı Şehir Dijital İkiz — Modüler Çoklu İl Kontrol Merkezi
+# Smart City Digital Twin — Modular Multi-City Command Center
 
-**`smart-city-digital-twin`** · *Çekirdek Koda Dokunmadan Herhangi Bir İli Modül (`City-Pack`) Olarak Ekleyebileceğiniz 3B Dijital İkiz & Simülasyon Platformu*
+**`smart-city-digital-twin`** · *A Dockerized 3D Geospatial Digital Twin & Infrastructure Simulation Platform with Plug-and-Play City-Pack Isolation*
 
 [![Docker Compose](https://img.shields.io/badge/Docker-7%20Containers-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
-[![Multi-City Core](https://img.shields.io/badge/Mimari-Mod%C3%BCler%20City--Pack-06b6d4)](docs/ADD_NEW_CITY.md)
+[![Multi-City Core](https://img.shields.io/badge/Architecture-Modular%20City--Pack-06b6d4)](docs/ADD_NEW_CITY.md)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20NetworkX-009688?logo=fastapi&logoColor=white)](backend/app/main.py)
 [![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Deck.gl%20%2B%20R3F-61DAFB?logo=react&logoColor=black)](frontend/package.json)
 [![PostGIS + TimescaleDB](https://img.shields.io/badge/GIS%20%26%20TSDB-PostGIS%20%2B%20TimescaleDB-336791?logo=postgresql&logoColor=white)](docs/ARCHITECTURE.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 
-*Belediyeler ve şehir yöneticileri için çoklu il destekli 3B komuta merkezi: Bir su şebekesinde vana kapandığında hangi mahalleler ve hastaneler etkilenir? Bir ana arterde yol çalışması açıldığında trafik hangi 3 alternatif sokağa yönelir? 154 kV ana trafo arızalandığında yedek fider hangi yükü devralır ve 5 altyapı katmanında nasıl bir zincirleme kriz oluşur?*
+*Built for municipal operations and urban engineering: When a main water transmission valve is shut off, which neighborhoods, streets, hospitals, and schools lose pressure? When roadwork closes an arterial corridor, which three alternate streets absorb the diverted traffic and lock up? When a 154 kV substation trips, how much load transfers across backup feeders and how does the failure cascade across all five urban domains?*
 
-*Platform; tek bir il için değil, **modüler eklenti (`City-Pack`) çekirdeği** olarak tasarlanmıştır. Kutudan çıktığı anda **`34 İstanbul (39 ilçe)`** ve **`06 Ankara (25 ilçe)`** paketleriyle tam izole çalışır; yeni bir il eklemek için çekirdek koda tek satır dokunmanız gerekmez.*
+*The platform is engineered as a **city-agnostic plugin core**, not a single-city demo. It ships out of the box with two fully isolated city packs — **Istanbul (34, 39 districts)** and **Ankara (06, 25 districts)** — and new cities can be added without modifying core code.*
 
 <br />
 
-<img src="docs/screenshots/01-overview-istanbul-3d.png" alt="Akıllı Şehir Dijital İkiz — 3B Genel Bakış (İstanbul City-Pack)" width="100%" />
+<img src="docs/screenshots/01-overview-istanbul-3d.png" alt="Smart City Digital Twin 3D Overview" width="100%" />
 
 </div>
 
 ---
 
-## 🧩 Neden Modüler Çoklu İl (`City-Pack`) Mimarisi?
+## Modular Multi-City (`City-Pack`) Architecture
 
-Platformda şehir verileri ve simülasyon motorları çekirdekten tamamen ayrılmıştır:
+City data, boundaries, topologies, and simulation states are strictly decoupled from the core platform:
 
-- **Otomatik Eklenti Keşfi:** Açılışta `backend/app/cities/*/pack.py` klasörleri taranır, her ilin kamera ayarları, pilot ilçeleri, gerçek idari sınır poligonları (`districts.geojson`), altyapı topolojisi ve kriz tatbikatları otomatik kaydedilir.
-- **Tam İzolasyon (`CityEnginePool`):** Her il kendi bağımsız `Water`, `Traffic`, `Energy`, `Health`, `Education` ve `Cascade` motor örneklerine, ayrı Redis durum anahtarlarına (`twin:sim:{city}:{domain}:state`) ve ayrı WebSocket/TimescaleDB akışına sahiptir. Bir ilde yapılan kriz simülasyonu diğer illeri asla etkilemez.
-- **Hazır Gelen 2 İl Paketi:**
-  - **`34 İstanbul`** — 39 gerçek ADM2 ilçe sınırı, 3 pilot ilçe (Kadıköy, Beşiktaş, Fatih), İSKİ/BEDAŞ/AYEDAŞ/İBB açık veri entegrasyonu, 4 çapraz kriz tatbikatı.
-  - **`06 Ankara`** — 25 gerçek ADM2 ilçe sınırı, 2 pilot ilçe (Çankaya, Yenimahalle), ASKİ/Başkent EDAŞ/EGO şebekeleri, 2 başkent kriz tatbikatı.
-- **Yeni İl Ekleme:** `35 İzmir`, `16 Bursa` veya dilediğiniz başka bir ili 4 adımda eklemek için [Yeni İl (`CityPack`) Ekleme Rehberi →](docs/ADD_NEW_CITY.md).
-
----
-
-## ✨ Temel Yetenekler
-
-- **🗺️ Tam Ekran 3B Coğrafi Dijital İkiz:** `MapLibre GL JS` + `Deck.gl` (interleaved WebGL) + `OpenFreeMap` gerçek 3B binaları, gerçek idari ilçe sınır poligonları (`geoBoundaries-TUR-ADM2`) ve canlı **Martin PostGIS MVT** vektör karoları.
-- **⚡ 5 Canlı Altyapı Simülasyon Motoru + Çapraz Kriz Orkestratörü:**
-  - **💧 Su Şebekesi:** Hidrolik DAG basınç akışı, vana kapatma/kısma (`%0–%100`), memba basıncına bağlı boru patlağı fiziği, 3B baraj silindiri, susuz kalan mahalle/sokak/hastane/okul analizi ve 14 günlük gerçek **Open-Meteo Havza Hidrolojisi**.
-  - **🚗 Ulaşım & Trafik:** FHWA BPR hacim-gecikme modeli ($\alpha=0.15, \beta=4.0$), yol çalışması/kaza/tam kapatma, `k=3` alternatif rota yönlendirmesi, canlı 3B araç akışı parçacıkları, raylı sistem hatları ve okul servis trafiği bağlantısı.
-  - **⚡ Enerji Şebekesi:** 154 kV / 34.5 kV besleme ağacı, trafo arızası, kablo termal kapasitesi ve $\cos\varphi = 0.92$ kontrollü otomatik yedek fider yük aktarımı, hastane acil jeneratör geçişi.
-  - **🏥 Sağlık & 112 Acil:** Aktif ilin canlı trafik yoğunluğuna bağlı 5/10/15 dk 112 ambulans erişim izokronları (1.2 dk çıkış süresi dahil), acil servis hasta yükü simülasyonu ve `%96` taşma otomatik hasta sevki.
-  - **🎓 Eğitim & Kampüs:** Haritada tek tıkla yeni ilkokul/lise/kütüphane yerleştirme, 800 m / 2.2x kapsama halkaları, çevredeki yoğun okullarda derslik başı öğrenci düşüşü ve sabah/akşam okul servis trafiği modu.
-  - **🔥 Çapraz Kriz & What-If Karşılaştırma:** 5 modülü tek seferde koordine eden zincirleme afet tatbikatları, 5 eksenli risk radarı, 3B kaskad arkları, senaryo kaydetme/geri yükleme (`replay`) ve yan yana What-If karşılaştırma.
-- **🌐 Ücretsiz & Anahtarsız Gerçek Canlı Veri Akışları (Tüm İller İçin Otomatik):** **Open-Meteo** canlı meteoroloji + enerji yük eşleşmesi, **Open-Meteo Hava Kalitesi (EAQI, PM2.5, PM10, NO2)**, **Open-Meteo 14 Günlük Havza Yağış/Buharlaşma**, **EMSC** canlı bölgesel deprem merkezleri ve il bazlı **CKAN Açık Veri Portalı** bağlantısı.
-- **⏱️ 4D Zaman Makinesi:** `TimescaleDB` üzerinden her il için 24 saatlik 5-modül geçmiş oynatma çubuğu (`1x/2x`), saatlik KPI şeridi ve 3B ilçe sütunlarının tarihsel animasyonu.
-- **🤖 AI Şehir Komuta Copilot'u (API Maliyetsiz):** Aktif ilin yollarını, vanalarını, trafolarını ve hastanelerini dinamik okuyarak doğal Türkçe komutlarla simülasyon yürütür ve tek tıkla `.md` yönetici brifingi üretir.
+- **Auto-Discovery Registry:** On startup, `backend/app/cities/*/pack.py` modules are discovered automatically, registering each city's camera presets, pilot districts, real administrative boundary polygons (`districts.geojson`), infrastructure networks, and crisis presets.
+- **Full Per-City Isolation (`CityEnginePool`):** Every registered city runs its own isolated `Water`, `Traffic`, `Energy`, `Health`, `Education`, and `Cascade` engine instances, scoped Redis state keys (`twin:sim:{city}:{domain}:state`), and city-tagged WebSocket and TimescaleDB streams. Running a crisis simulation in one city has zero effect on any other city.
+- **Included City Packs:**
+  - **Istanbul (`34`):** 39 real ADM2 administrative district polygons, 3 pilot districts (Kadikoy, Besiktas, Fatih), ISKI/BEDAS/AYEDAS/IBB Open Data integration, and 4 multi-domain crisis drills.
+  - **Ankara (`06`):** 25 real ADM2 administrative district polygons, 2 pilot districts (Cankaya, Yenimahalle), ASKI/Baskent EDAS/EGO networks, and 2 capital-city crisis drills.
+- **Adding a New City:** Follow the 4-step plugin guide in [docs/ADD_NEW_CITY.md](docs/ADD_NEW_CITY.md) to register a new province or city without touching core code.
 
 ---
 
-## 📸 Ekran Görüntüleri & Canlı Senaryolar
+## Key Capabilities
 
-### 🏛️ Çoklu İl Geçişi (`06 Ankara`) & AI Şehir Komuta Copilot'u
-Üst HUD'dan il değiştirildiğinde harita gerçek Ankara ADM2 sınırlarına uçar, tüm veriler `ASKİ` / Başkent ölçeğine izole geçer ve **AI Komuta Copilot** canlı Open-Meteo + EMSC + 5 modül verileriyle indirilebilir yönetici brifingi üretir:
-
-<img src="docs/screenshots/05-multicity-ankara-copilot.png" alt="Çoklu İl Ankara ve AI Komuta Copilot" width="100%" />
-
-### 💧 Su Şebekesi — Ana İsale Vanası Kapatma & Anlık Etki Analizi
-Bir ana isale vanası (`Ø1200`) kapatıldığında (`%0`, `0.00 bar`) etkilenen **87.870 nüfus**, 3 mahalle, 5 sokak, **1 hastane ve 3 okul** anlık hesaplanıp 3B harita üzerinde işaretlenir:
-
-<img src="docs/screenshots/02-water-valve-simulation.png" alt="Su Şebekesi Vana Kapatma Simülasyonu" width="100%" />
-
-### 🚗 Ulaşım & Trafik — Yol Çalışması & 3 Alternatif Güzergaha Yönlendirme
-Ana arterde yol çalışması açıldığında hız `4 km/s` seviyesine düşer (`+26.1 dk` gecikme), **1.870 araç/saat** trafik akışı alternatif arterlere yönlendirilir ve kilitlenen bağlantılar anlık vurgulanır:
-
-<img src="docs/screenshots/03-traffic-diversion-3d.png" alt="Trafik Yol Çalışması ve Alternatif Yönlendirme" width="100%" />
-
-### 🔥 Çapraz Kriz Motoru — 154 kV Trafo Arızası 5-Modül Zincirleme Etkisi
-154 kV trafo arızasının enerji → su terfi pompası → sinyalizasyon/trafik → 112 sağlık acil servisi → eğitim kampüsleri üzerindeki 5 katmanlı zincirleme etkisi 3B kaskad arkları ve zaman çizelgesiyle görselleştirilir:
-
-<img src="docs/screenshots/04-crisis-cascade-3d.png" alt="Çapraz Kriz 3B Zincirleme Etki" width="100%" />
+- **Full-Screen 3D Geospatial Twin:** `MapLibre GL JS` + `Deck.gl` (interleaved WebGL) + `OpenFreeMap` 3D buildings, **64 real ADM2 district boundary polygons** (`geoBoundaries-TUR-ADM2`), and live **Martin PostGIS MVT** vector tiles.
+- **Five Live Infrastructure Simulation Engines + Cross-Module Cascade Orchestrator:**
+  - **Water Network:** Directed hydraulic DAG pressure solver, valve throttling/closure (`0%–100%`), upstream-pressure-coupled pipe burst physics, 3D dam reservoir cylinder, affected neighborhood/street/hospital/school reporting, and 14-day **Open-Meteo Watershed Hydrology**.
+  - **Traffic & Mobility:** FHWA BPR volume-delay model (`alpha = 0.15`, `beta = 4.0`), roadwork/accident/closure incidents, `k = 3` shortest-path diversion routing, animated 3D vehicle flow particles, rail transit corridors, and school-shuttle demand coupling.
+  - **Energy Grid:** 154 kV / 34.5 kV feeder tree, substation fault simulation, automatic backup tie load transfer with cable thermal capacity and `0.92` power-factor constraints, plus hospital emergency generator fallback.
+  - **Health & Emergency (112):** Live traffic-coupled 5/10/15-minute ambulance response isochrones (accounting for 1.2 min turnout time), ER patient surge simulation, and automatic overflow patient diversion above 96% occupancy.
+  - **Education & Campus:** Interactive map placement for new primary schools, high schools, or libraries, 800 m / 2.2x catchment rings, overcrowding relief calculations for nearby schools, and morning/afternoon school shuttle rush-hour zones.
+  - **Cross-Module Crisis & What-If Comparison:** Coordinated 5-domain disaster drills, 5-axis risk radar, 3D cascade arcs, scenario save/replay (`POST /api/v1/scenarios/{id}/apply`), and side-by-side What-If comparison.
+- **Zero-Cost Real-Time Open Data Feeds (Automatic for Every City):** Live **Open-Meteo** weather and energy-load coupling, **Open-Meteo Air Quality** (`EAQI`, `PM2.5`, `PM10`, `NO2`, `O3`), **Open-Meteo 14-Day Watershed Precipitation & Evapotranspiration**, **EMSC Seismic Portal** regional earthquake events, and CKAN Open Data portal discovery.
+- **4D Time-Machine:** 24-hour historical playback scrubber (`1x` / `2x`) powered by `TimescaleDB`, displaying hourly 5-domain KPI snapshots and animating 3D district columns through time.
+- **AI Command Copilot (Zero API Cost):** Deterministic natural-language command parser that dynamically inspects the active city's valves, roads, substations, hospitals, and crisis presets to execute live simulations and export downloadable Markdown executive briefings.
 
 ---
 
-## 🚀 Hızlı Başlangıç (Docker Compose)
+## Screenshots & Live Scenarios
 
-Tüm platform (PostGIS/TimescaleDB, Redis, Martin MVT, FastAPI, Çoklu İl Telemetri Worker'ı, React Frontend ve Nginx) **tek komutla** Docker üzerinde çalışır:
+### Multi-City Switching (`Ankara 06`) & AI Command Copilot
+Switching cities in the top HUD flies the 3D camera to Ankara's real ADM2 district boundaries, isolates all telemetry to `ASKI` / capital-city scale, and lets the AI Command Copilot generate a structured briefing from live Open-Meteo, EMSC, and 5-module engine states:
+
+<img src="docs/screenshots/05-multicity-ankara-copilot.png" alt="Multi-City Ankara and AI Command Copilot" width="100%" />
+
+### Water Network — Main Valve Closure & Real-Time Impact Analysis
+Closing a main transmission valve (`1200 mm`) to `0%` (`0.00 bar`) immediately computes downstream pressure loss across **87,870 residents**, 3 neighborhoods, 5 streets, **1 hospital, and 3 schools**, highlighting affected zones on the 3D map:
+
+<img src="docs/screenshots/02-water-valve-simulation.png" alt="Water Valve Closure Simulation" width="100%" />
+
+### Traffic & Mobility — Roadwork & 3-Path Alternate Route Diversion
+Triggering roadwork on an arterial drops segment speed to `4 km/h` (`+26.1 min` delay), reroutes **1,870 vehicles/hour** across parallel corridors, and flags newly gridlocked connectors in real time:
+
+<img src="docs/screenshots/03-traffic-diversion-3d.png" alt="Traffic Roadwork and Alternate Route Diversion" width="100%" />
+
+### Cross-Module Crisis Engine — 154 kV Substation Cascade
+A 154 kV substation failure propagates across energy, water pumping pressure, traffic signalization, 112 ambulance response, and nearby schools, rendered with 3D cascade arcs and a step-by-step impact timeline:
+
+<img src="docs/screenshots/04-crisis-cascade-3d.png" alt="Cross-Module Crisis 3D Cascade" width="100%" />
+
+---
+
+## Quick Start (Docker Compose)
+
+The entire stack — PostgreSQL/PostGIS/TimescaleDB, Redis, Martin MVT, FastAPI backend, multi-city telemetry worker, React frontend, and Nginx — runs via Docker Compose:
 
 ```bash
-# 1. Repoyu klonlayın
+# 1. Clone the repository
 git clone https://github.com/kubilayture/smart-city-digital-twin.git
 cd smart-city-digital-twin
 
-# 2. Ortam değişkenlerini kopyalayın
+# 2. Create environment configuration
 cp .env.example .env
 
-# 3. Tüm 7 konteyneri başlatın
+# 3. Build and start all 7 containers
 docker compose up -d --build
 ```
 
-Konteynerler ayağa kalktığında (ilk açılışta kayıtlı tüm `City-Pack` illerinin gerçek ADM2 sınırları ve şebeke verileri otomatik yüklenir):
+On first boot, all registered `City-Pack` datasets and real ADM2 PostGIS district polygons are seeded automatically:
 
-| Servis | Adres | Açıklama |
+| Service | URL | Description |
 |---|---|---|
-| **Web Komuta Merkezi** | `http://localhost:3000` | Nginx üzerinden ana 3B uygulama + WebSocket + MVT |
-| **FastAPI OpenAPI / Swagger** | `http://localhost:8000/docs` | Etkileşimli REST API dokümantasyonu |
-| **Martin PostGIS MVT** | `http://localhost:3001/catalog` | Canlı PostGIS vektör karo kataloğu |
+| **Web Command Center** | `http://localhost:3000` | Main 3D application, WebSocket stream, and MVT proxy via Nginx |
+| **FastAPI OpenAPI / Swagger** | `http://localhost:8000/docs` | Interactive REST API documentation |
+| **Martin PostGIS MVT** | `http://localhost:3001/catalog` | Live PostGIS vector tile catalog |
 
 ---
 
-## 🛠️ Teknoloji Yığını
+## Tech Stack
 
-| Katman | Teknolojiler |
+| Layer | Technologies |
 |---|---|
-| **3B Harita & Görselleştirme** | MapLibre GL JS 5, Deck.gl 9 (`GeoJsonLayer`, `ColumnLayer`, `TripsLayer`, `ArcLayer`, `MVTLayer`), React Three Fiber, Apache ECharts 5, TanStack Table 8 |
+| **3D Map & Visualization** | MapLibre GL JS 5, Deck.gl 9 (`GeoJsonLayer`, `ColumnLayer`, `TripsLayer`, `ArcLayer`, `MVTLayer`), React Three Fiber, Apache ECharts 5, TanStack Table 8 |
 | **Frontend** | React 19, TypeScript 5, Vite 6, Tailwind CSS v4, Zustand, TanStack Query |
-| **Backend & Simülasyon** | Python 3.12, FastAPI, SQLAlchemy 2 (Async), GeoAlchemy2, NetworkX, Shapely, HTTPX |
-| **Veritabanı & Gerçek Zamanlı** | PostgreSQL 16 + PostGIS + TimescaleDB (`timescaledb-ha:pg16-all`), Redis 7 (Pub/Sub & Cache), Martin MVT Tile Server, Nginx |
-| **Canlı Açık Veri Kaynakları** | OpenFreeMap, geoBoundaries TUR ADM2, Open-Meteo (Hava, EAQI, 14g Hidroloji), EMSC Seismic Portal, CKAN Açık Veri Portalları |
+| **Backend & Simulation** | Python 3.12, FastAPI (SOLID bounded-context routers & services), SQLAlchemy 2 (Async), GeoAlchemy2, NetworkX, Shapely, HTTPX |
+| **Database & Real-Time** | PostgreSQL 16 + PostGIS + TimescaleDB (`timescaledb-ha:pg16-all`), Redis 7 (Pub/Sub & Cache), Martin MVT Tile Server, Nginx |
+| **Open Data Sources** | OpenFreeMap, geoBoundaries TUR ADM2, Open-Meteo (Weather, Air Quality, 14-Day Hydrology), EMSC Seismic Portal, CKAN Open Data Portals |
 
 ---
 
-## 🧪 Otomatik Testler
+## Automated Tests
 
-Backend sözleşme, hidrolik/fizik doğrulama, gerçek ADM2 poligon kontrolü ve şehirler arası çapraz izolasyon test paketini tek komutla çalıştırabilirsiniz:
+Run the backend API contract, physics validation, ADM2 polygon, and cross-city isolation test suite:
 
 ```bash
 docker compose exec -T backend python3 -m unittest -v tests/test_contracts.py
 ```
 
-Frontend tip ve üretim derleme kontrolü:
+Verify frontend TypeScript compilation and production bundle build:
 
 ```bash
 cd frontend && npm ci && npm run build
@@ -130,16 +130,10 @@ cd frontend && npm ci && npm run build
 
 ---
 
-## 📚 Dokümantasyon
+## Documentation
 
-- [📐 Sistem Mimarisi & Veri Şeffaflığı Matrisi](docs/ARCHITECTURE.md) — 7 konteynerli mimari, çoklu il izolasyon tasarımı, simülasyon motoru formülleri ve gerçek vs. hibrit veri dökümü
-- [🗺️ Yeni İl (`CityPack`) Ekleme Rehberi](docs/ADD_NEW_CITY.md) — Çekirdek koda dokunmadan yeni bir ili (ör. `35 İzmir`) 4 adımda ekleme kılavuzu
-- [🔌 REST & WebSocket API Referansı](docs/API.md) — Tüm v1 REST uç noktaları (`?city=...`) ve WebSocket olay şemaları
-- [🤝 Katkı Rehberi](CONTRIBUTING.md) — Geliştirme ortamı ve PR kontrol listesi
-- [📄 Lisans](LICENSE) — MIT Lisansı
-
----
-
-<div align="center">
-  <sub>Modüler akıllı şehircilik, dijital ikiz ve açık veri ekosistemi için geliştirilmiştir.</sub>
-</div>
+- [System Architecture & Data Transparency Matrix](docs/ARCHITECTURE.md) — 7-container topology, multi-city isolation design, simulation models, and real vs. hybrid data inventory
+- [Adding a New City (`CityPack`) Guide](docs/ADD_NEW_CITY.md) — 4-step developer guide for plugging in a new city without modifying core code
+- [REST & WebSocket API Reference](docs/API.md) — Complete `/api/v1` endpoint and WebSocket event specification
+- [Contributing Guide](CONTRIBUTING.md) — Local development workflow and PR checklist
+- [License](LICENSE) — MIT License
