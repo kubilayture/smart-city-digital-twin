@@ -17,13 +17,133 @@ import { useCommandStore } from '../../store/useCommandStore';
 import { useCrisisStore } from './useCrisisStore';
 import { useCascadeCompareQuery } from './useCrisisData';
 import { safeFixed, safeNum } from './utils';
+import type { ScenarioItem } from '../../types';
 import type { ScenarioCompareMetric } from './types';
+
+interface ExtendedScenarioItem extends ScenarioItem {
+  result_summary?: Record<string, unknown>;
+}
+
+const METRIC_SHORT_AXIS_LABELS: Record<string, string> = {
+  affected_population: 'Etkilenen Nüfus',
+  risk_score: 'Risk Skoru',
+  shed_mw: 'Enerji Kesintisi',
+  diverted_vehicles_vph: 'Yönl. Trafik',
+  diverted_patients: 'Sevk Hasta',
+  affected_hospitals: 'Riskli Hastane',
+  affected_schools: 'Riskli Okul',
+};
+
+const DEFAULT_METRIC_SPECS: {
+  key: string;
+  label: string;
+  unit: string;
+  better_direction: 'lower' | 'higher';
+}[] = [
+  { key: 'affected_population', label: 'Etkilenen Nüfus', unit: 'kişi', better_direction: 'lower' },
+  { key: 'risk_score', label: 'Genel Risk Skoru', unit: '/100', better_direction: 'lower' },
+  { key: 'shed_mw', label: 'Enerji Kesintisi', unit: 'MW', better_direction: 'lower' },
+  { key: 'diverted_vehicles_vph', label: 'Yönlendirilen Trafik', unit: 'araç/s', better_direction: 'lower' },
+  { key: 'diverted_patients', label: 'Sevk Edilen Acil Hasta', unit: 'hasta', better_direction: 'lower' },
+  { key: 'affected_hospitals', label: 'Etkilenen Hastane', unit: 'hastane', better_direction: 'lower' },
+  { key: 'affected_schools', label: 'Etkilenen Okul', unit: 'okul', better_direction: 'lower' },
+];
+
+function asRecord(val: unknown): Record<string, unknown> {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {};
+}
+
+function toFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Safely extract comparable numeric KPIs from both `result_summary` and `parameters`
+ * (including nested `totals` and `summary` blobs) so saved crisis & domain scenarios
+ * never collapse to 0 when comparing.
+ */
+function extractScenarioMetricsMap(sc?: ExtendedScenarioItem): Record<string, number> {
+  if (!sc) return {};
+  const rs = asRecord(sc.result_summary);
+  const params = asRecord(sc.parameters);
+  const sources = [
+    rs,
+    asRecord(rs.totals),
+    asRecord(rs.summary),
+    params,
+    asRecord(params.totals),
+    asRecord(params.summary),
+  ];
+
+  const pick = (...keys: string[]): number | null => {
+    for (const src of sources) {
+      for (const k of keys) {
+        if (k in src && src[k] !== undefined && src[k] !== null) {
+          const num = toFiniteNumber(src[k]);
+          if (num !== null) return num;
+        }
+      }
+    }
+    return null;
+  };
+
+  const out: Record<string, number> = {};
+  const affectedPop = pick(
+    'total_affected_population',
+    'affected_population',
+    'population_affected',
+  );
+  if (affectedPop !== null) out.affected_population = Math.round(affectedPop);
+
+  const shedMw = pick('total_shed_mw', 'shed_mw', 'energy_shed_mw');
+  if (shedMw !== null) out.shed_mw = Number(shedMw.toFixed(1));
+
+  const divertedVph = pick('diverted_vehicles_vph', 'displaced_vph');
+  if (divertedVph !== null) out.diverted_vehicles_vph = Math.round(divertedVph);
+
+  const divertedPatients = pick('diverted_patients', 'total_diverted_patients');
+  if (divertedPatients !== null) out.diverted_patients = Math.round(divertedPatients);
+
+  const affectedHospitals = pick(
+    'affected_hospitals',
+    'affected_hospitals_count',
+    'diverting_hospitals_count',
+  );
+  if (affectedHospitals !== null) out.affected_hospitals = Math.round(affectedHospitals);
+
+  const affectedSchools = pick(
+    'affected_schools',
+    'affected_schools_count',
+    'overloaded_schools_count',
+  );
+  if (affectedSchools !== null) out.affected_schools = Math.round(affectedSchools);
+
+  const explicitRisk = pick('overall_risk_score', 'risk_score');
+  if (explicitRisk !== null) {
+    out.risk_score = Number(Math.max(0, Math.min(100, explicitRisk)).toFixed(1));
+  }
+
+  return out;
+}
 
 function formatMetricValue(value: number, unit: string): string {
   const n = safeNum(value, 0);
   const decimals = Math.abs(n) < 100 && !Number.isInteger(n) ? 1 : 0;
   const formatted = formatNumber(n, decimals);
-  return unit ? `${formatted} ${unit}` : formatted;
+  if (!unit) return formatted;
+  if (unit.startsWith('/')) return `${formatted}${unit}`;
+  return `${formatted} ${unit}`;
+}
+
+function getAxisLabel(m: ScenarioCompareMetric): string {
+  return METRIC_SHORT_AXIS_LABELS[m.key] ?? m.label;
 }
 
 function getDeltaTone(metric: ScenarioCompareMetric): {
@@ -105,24 +225,68 @@ export function ScenarioCompareModal() {
     compareModalOpen && Boolean(scenarioAId) && Boolean(scenarioBId),
   );
 
-  const metrics = comparison?.metrics ?? [];
+  // Merge API metrics with safe client-side fallbacks from result_summary & parameters
+  const metrics = useMemo<ScenarioCompareMetric[]>(() => {
+    const extScenarios = scenarios as ExtendedScenarioItem[];
+    const scA = extScenarios.find((s) => String(s.id) === scenarioAId);
+    const scB =
+      scenarioBId !== 'live'
+        ? extScenarios.find((s) => String(s.id) === scenarioBId)
+        : undefined;
 
-  // Grouped ECharts Bar Chart comparing Scenario A vs Scenario B
+    const fallbackA = extractScenarioMetricsMap(scA);
+    const fallbackB = extractScenarioMetricsMap(scB);
+
+    const apiMetrics = comparison?.metrics ?? [];
+    if (apiMetrics.length > 0) {
+      return apiMetrics.map((m) => {
+        const rawA = safeNum(m.value_a, 0);
+        const rawB = safeNum(m.value_b, 0);
+        const valA =
+          rawA === 0 && typeof fallbackA[m.key] === 'number' && fallbackA[m.key] > 0
+            ? fallbackA[m.key]
+            : rawA;
+        const valB =
+          scenarioBId !== 'live' &&
+          rawB === 0 &&
+          typeof fallbackB[m.key] === 'number' &&
+          fallbackB[m.key] > 0
+            ? fallbackB[m.key]
+            : rawB;
+        return {
+          ...m,
+          value_a: valA,
+          value_b: valB,
+          delta: Number((valB - valA).toFixed(2)),
+        };
+      });
+    }
+
+    if (Object.keys(fallbackA).length > 0 || Object.keys(fallbackB).length > 0) {
+      return DEFAULT_METRIC_SPECS.map((spec) => {
+        const valA = fallbackA[spec.key] ?? 0;
+        const valB = fallbackB[spec.key] ?? 0;
+        return {
+          ...spec,
+          value_a: valA,
+          value_b: valB,
+          delta: Number((valB - valA).toFixed(2)),
+        };
+      });
+    }
+
+    return [];
+  }, [comparison?.metrics, scenarios, scenarioAId, scenarioBId]);
+
+  // Grouped ECharts Bar Chart: Always normalize multi-unit metrics to 0–100% of each metric's max
+  // while showing exact raw values + Turkish units in tooltip.formatter.
   const barChartOption = useMemo<EChartsCoreOption>(() => {
     const labelA = comparison?.scenario_a?.name || 'Senaryo A';
     const labelB = comparison?.scenario_b?.name || 'Senaryo B';
 
-    const shortLabel = (str: string) => (str.length > 15 ? `${str.slice(0, 14)}…` : str);
-
-    // Normalize values to 0..100 scale per metric if ranges differ wildly so every metric is legible,
-    // while keeping exact raw values in tooltips
     const maxPerMetric = metrics.map((m) =>
-      Math.max(1, Math.abs(safeNum(m.value_a, 0)), Math.abs(safeNum(m.value_b, 0))),
+      Math.max(Math.abs(safeNum(m.value_a, 0)), Math.abs(safeNum(m.value_b, 0))),
     );
-
-    const hasWideSpread =
-      metrics.length > 1 &&
-      Math.max(...maxPerMetric) / Math.max(1, Math.min(...maxPerMetric)) > 12;
 
     return {
       backgroundColor: 'transparent',
@@ -136,10 +300,10 @@ export function ScenarioCompareModal() {
         data: [labelA, labelB],
       },
       grid: {
-        top: 32,
-        right: 16,
-        bottom: 42,
-        left: 46,
+        top: 34,
+        right: 18,
+        bottom: 62,
+        left: 48,
       },
       tooltip: {
         trigger: 'axis',
@@ -154,15 +318,17 @@ export function ScenarioCompareModal() {
           const idx = first?.dataIndex;
           const m = idx !== undefined ? metrics[idx] : undefined;
           if (!m) return '';
-          const deltaVal = safeNum(m.delta, safeNum(m.value_b, 0) - safeNum(m.value_a, 0));
+          const valA = safeNum(m.value_a, 0);
+          const valB = safeNum(m.value_b, 0);
+          const deltaVal = safeNum(m.delta, valB - valA);
           const deltaSign = deltaVal > 0 ? '+' : '';
           return `
             <div style="font-family:Inter,sans-serif">
               <div style="font-weight:700;color:#f8fafc;margin-bottom:4px">${m.label}</div>
-              <div><span style="color:#38bdf8">●</span> ${labelA}: <b>${formatMetricValue(m.value_a, m.unit)}</b></div>
-              <div><span style="color:#f43f5e">●</span> ${labelB}: <b>${formatMetricValue(m.value_b, m.unit)}</b></div>
-              <div style="margin-top:3px;border-top:1px solid rgba(148,163,184,0.2);padding-top:3px">
-                Fark: <b style="color:#fbbf24">${deltaSign}${formatMetricValue(deltaVal, m.unit)}</b>
+              <div><span style="color:#38bdf8">●</span> ${labelA}: <b>${formatMetricValue(valA, m.unit)}</b></div>
+              <div><span style="color:#f43f5e">●</span> ${labelB}: <b>${formatMetricValue(valB, m.unit)}</b></div>
+              <div style="margin-top:4px;border-top:1px solid rgba(148,163,184,0.22);padding-top:4px">
+                Fark (Δ): <b style="color:#fbbf24">${deltaSign}${formatMetricValue(deltaVal, m.unit)}</b>
               </div>
             </div>
           `;
@@ -170,19 +336,22 @@ export function ScenarioCompareModal() {
       },
       xAxis: {
         type: 'category',
-        data: metrics.map((m) => shortLabel(m.label)),
+        data: metrics.map((m) => getAxisLabel(m)),
         axisLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.2)' } },
         axisTick: { show: false },
         axisLabel: {
           color: '#cbd5e1',
-          fontSize: 9.5,
+          fontSize: 10,
           interval: 0,
-          rotate: metrics.length > 5 ? 16 : 0,
+          rotate: 18,
+          margin: 10,
           fontFamily: 'Inter, sans-serif',
         },
       },
       yAxis: {
         type: 'value',
+        min: 0,
+        max: 100,
         splitNumber: 4,
         axisLine: { show: false },
         axisTick: { show: false },
@@ -191,7 +360,7 @@ export function ScenarioCompareModal() {
           color: '#64748b',
           fontSize: 9.5,
           fontFamily: 'JetBrains Mono, monospace',
-          formatter: hasWideSpread ? '%{value}' : '{value}',
+          formatter: '%{value}',
         },
       },
       series: [
@@ -200,8 +369,9 @@ export function ScenarioCompareModal() {
           type: 'bar',
           barMaxWidth: 18,
           data: metrics.map((m, i) => {
-            const raw = safeNum(m.value_a, 0);
-            return hasWideSpread ? Number(((raw / maxPerMetric[i]) * 100).toFixed(1)) : raw;
+            const raw = Math.abs(safeNum(m.value_a, 0));
+            const maxVal = maxPerMetric[i];
+            return maxVal > 0 ? Number(((raw / maxVal) * 100).toFixed(1)) : 0;
           }),
           itemStyle: {
             color: '#38bdf8',
@@ -213,8 +383,9 @@ export function ScenarioCompareModal() {
           type: 'bar',
           barMaxWidth: 18,
           data: metrics.map((m, i) => {
-            const raw = safeNum(m.value_b, 0);
-            return hasWideSpread ? Number(((raw / maxPerMetric[i]) * 100).toFixed(1)) : raw;
+            const raw = Math.abs(safeNum(m.value_b, 0));
+            const maxVal = maxPerMetric[i];
+            return maxVal > 0 ? Number(((raw / maxVal) * 100).toFixed(1)) : 0;
           }),
           itemStyle: {
             color: '#f43f5e',
@@ -237,7 +408,7 @@ export function ScenarioCompareModal() {
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-cyan-500/15 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-cyan-500/15 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-purple-400/45 bg-purple-500/20 text-purple-200">
               <GitCompareArrows className="h-4 w-4" />
@@ -263,7 +434,7 @@ export function ScenarioCompareModal() {
         </div>
 
         {/* Selector Row */}
-        <div className="grid grid-cols-1 gap-3 border-b border-slate-800/80 bg-slate-950/55 px-5 py-3 sm:grid-cols-2">
+        <div className="grid shrink-0 grid-cols-1 gap-3 border-b border-slate-800/80 bg-slate-950/55 px-5 py-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
               <span className="h-2 w-2 rounded-full bg-sky-400" />
@@ -310,7 +481,7 @@ export function ScenarioCompareModal() {
         </div>
 
         {/* Modal Body */}
-        <div className="hud-scroll flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="hud-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
           {isLoadingScenarios ? (
             <div className="py-12 text-center text-xs text-slate-400">
               Kayıtlı senaryolar yükleniyor...
@@ -342,24 +513,26 @@ export function ScenarioCompareModal() {
                 </p>
               </div>
             </div>
-          ) : comparison && metrics.length > 0 ? (
+          ) : metrics.length > 0 ? (
             <>
               {/* Grouped ECharts Bar Chart */}
               <div className="hud-card rounded-xl p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-slate-100">
-                      Metrik Karşılaştırma Grafiği
+                      Metrik Karşılaştırma Grafiği (Normalize %0–%100)
                     </h3>
                     <p className="text-[10px] text-slate-400">
-                      {comparison.scenario_a?.name} vs {comparison.scenario_b?.name}
+                      {comparison?.scenario_a?.name ?? 'Senaryo A'} vs{' '}
+                      {comparison?.scenario_b?.name ?? 'Senaryo B'} • Gerçek ham değerler araç
+                      ipucunda
                     </p>
                   </div>
-                  <span className="rounded bg-purple-500/15 px-2 py-0.5 font-mono text-[10px] text-purple-200">
+                  <span className="shrink-0 whitespace-nowrap rounded bg-purple-500/15 px-2 py-0.5 font-mono text-[10px] text-purple-200">
                     {metrics.length} metrik
                   </span>
                 </div>
-                <div className="mt-2 h-[215px] w-full">
+                <div className="mt-2 h-[238px] w-full">
                   <EChartBox option={barChartOption} notMerge />
                 </div>
               </div>
@@ -372,10 +545,10 @@ export function ScenarioCompareModal() {
                       <tr className="border-b border-slate-800/90 bg-slate-950/75 text-[10px] uppercase tracking-wider text-slate-400">
                         <th className="px-3.5 py-2.5 font-semibold">Metrik</th>
                         <th className="px-3.5 py-2.5 text-right font-semibold text-sky-300">
-                          {comparison.scenario_a?.name || 'Senaryo A'}
+                          {comparison?.scenario_a?.name || 'Senaryo A'}
                         </th>
                         <th className="px-3.5 py-2.5 text-right font-semibold text-rose-300">
-                          {comparison.scenario_b?.name || 'Senaryo B'}
+                          {comparison?.scenario_b?.name || 'Senaryo B'}
                         </th>
                         <th className="px-3.5 py-2.5 text-right font-semibold">Fark (Δ)</th>
                       </tr>
@@ -403,16 +576,16 @@ export function ScenarioCompareModal() {
                                 </div>
                               )}
                             </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono text-sky-200 tabular-nums">
+                            <td className="px-3.5 py-2.5 text-right font-mono text-sky-200 tabular-nums whitespace-nowrap">
                               {formatMetricValue(valA, m.unit)}
                             </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono text-rose-200 tabular-nums">
+                            <td className="px-3.5 py-2.5 text-right font-mono text-rose-200 tabular-nums whitespace-nowrap">
                               {formatMetricValue(valB, m.unit)}
                             </td>
                             <td className="px-3.5 py-2.5 text-right">
                               <span
                                 className={cn(
-                                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                                  'inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
                                   tone === 'good'
                                     ? 'border-emerald-400/50 bg-emerald-500/18 text-emerald-200'
                                     : tone === 'bad'

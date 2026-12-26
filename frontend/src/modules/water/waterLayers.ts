@@ -8,6 +8,7 @@ import {
 import { TripsLayer } from '@deck.gl/geo-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import type { Feature, Geometry } from 'geojson';
+import type { ViewportLod } from '../../lib/viewportLod';
 import type {
   AffectedFacility,
   DamItem,
@@ -32,6 +33,25 @@ export interface WaterTripDatum {
   width: number;
 }
 
+interface WaterDynamicCacheEntry {
+  burstEdges: WaterEdge[];
+  facilities: AffectedFacility[];
+}
+
+const waterDynamicCache = new WeakMap<WaterNetworkResponse, WaterDynamicCacheEntry>();
+
+function getWaterDynamicCached(network: WaterNetworkResponse): WaterDynamicCacheEntry {
+  let entry = waterDynamicCache.get(network);
+  if (!entry) {
+    entry = {
+      burstEdges: (network.edges ?? []).filter((e) => e.status === 'burst'),
+      facilities: network.affected_facilities ?? [],
+    };
+    waterDynamicCache.set(network, entry);
+  }
+  return entry;
+}
+
 function getEdgeElevation(edge: WaterEdge): number {
   if (edge.edge_type === 'transmission') return 12;
   if (edge.edge_type === 'distribution') return 9;
@@ -44,15 +64,33 @@ function getEdgeWidthMeters(edge: WaterEdge): number {
   return 6.5;
 }
 
+function getEdgePriority(edge: WaterEdge): number {
+  const typeScore =
+    edge.edge_type === 'transmission' ? 3000 : edge.edge_type === 'distribution' ? 1500 : 500;
+  return typeScore + (edge.diameter_mm || 0);
+}
+
 /**
  * Precompute staggered glowing droplet trajectories for all flowing pipes.
- * Normal pipes stream rapidly in bright cyan-white; low_pressure pipes stream
- * visibly slower in warm amber-white; no_water / burst pipes emit zero trips.
+ * Capped by viewport LOD (`80 / 450 / 1200`) to preserve 60 FPS on zoomed-out views.
  */
-export function buildWaterTripData(edges: WaterEdge[]): WaterTripDatum[] {
+export function buildWaterTripData(
+  edges: WaterEdge[],
+  lod: ViewportLod = 2,
+): WaterTripDatum[] {
+  const maxTrips = lod === 0 ? 80 : lod === 1 ? 450 : 1200;
   const trips: WaterTripDatum[] = [];
 
-  for (const edge of edges) {
+  const sortedEdges =
+    lod < 2
+      ? [...edges].sort((a, b) => getEdgePriority(b) - getEdgePriority(a))
+      : edges;
+
+  const offsets = lod === 0 ? [0, 60] : lod === 1 ? [-40, 0, 40] : [-40, 0, 40, 80];
+
+  for (const edge of sortedEdges) {
+    if (trips.length >= maxTrips) break;
+
     if (
       (edge.status !== 'normal' && edge.status !== 'low_pressure') ||
       edge.flow_ls <= 0 ||
@@ -69,7 +107,6 @@ export function buildWaterTripData(edges: WaterEdge[]): WaterTripDatum[] {
       z,
     ]);
 
-    // Compute cumulative Euclidean distances along polyline
     const cumDist: number[] = [0];
     let totalDist = 0;
     for (let i = 1; i < path.length; i += 1) {
@@ -82,12 +119,10 @@ export function buildWaterTripData(edges: WaterEdge[]): WaterTripDatum[] {
 
     const isLowPressure = edge.status === 'low_pressure';
     const duration = isLowPressure ? 48 : 26;
-    const spacing = 40; // 3 pulses per 120-unit cycle
     const width = Math.max(4, getEdgeWidthMeters(edge) * 0.72);
 
-    // Stagger start times (including -spacing for seamless wrap at t=0)
-    const offsets = [-spacing, 0, spacing, spacing * 2];
     for (let k = 0; k < offsets.length; k += 1) {
+      if (trips.length >= maxTrips) break;
       const startT = offsets[k];
       const timestamps = cumDist.map((d) => startT + (d / totalDist) * duration);
       trips.push({
@@ -116,6 +151,7 @@ export interface WaterStaticLayerParams {
   selectedValveId: string | null;
   selectedEdgeId: string | null;
   selectedDamId: string | null;
+  lod?: ViewportLod;
   callbacks: WaterLayerCallbacks;
 }
 
@@ -126,7 +162,7 @@ export interface WaterStaticLayerBundle {
 }
 
 /**
- * Builds stable GPU layers that only rebuild when data or selection changes
+ * Builds stable GPU layers that only rebuild when data, LOD, or selection changes
  * (never rebuilt inside the 60 FPS animation loop).
  */
 export function buildWaterStaticLayers({
@@ -135,6 +171,7 @@ export function buildWaterStaticLayers({
   selectedValveId,
   selectedEdgeId,
   selectedDamId,
+  lod = 2,
   callbacks,
 }: WaterStaticLayerParams): WaterStaticLayerBundle {
   const underLayers: Layer[] = [];
@@ -409,50 +446,74 @@ export function buildWaterStaticLayers({
       }),
     );
 
-    // Readable labels for main valves, reservoirs, pumps, selected, or modified valves
-    const labeledNodes = prominentNodes.filter(
-      (n) =>
-        n.node_type === 'main_valve' ||
-        n.node_type === 'reservoir' ||
-        n.node_type === 'pump' ||
-        n.status === 'closed' ||
-        n.status === 'throttled' ||
-        n.id === selectedValveId,
-    );
+    // LOD-aware label decluttering to eliminate white text blobs at macro zoom
+    const isCriticalNode = (n: WaterNode) =>
+      n.status === 'closed' ||
+      n.status === 'throttled' ||
+      n.status === 'no_water' ||
+      n.id === selectedValveId;
 
-    overLayers.push(
-      new TextLayer<WaterNode>({
-        id: 'water-valve-labels',
-        data: labeledNodes,
-        pickable: false,
-        getPosition: (n) => [n.lng, n.lat, 32],
-        getText: (n) => {
-          if (n.status === 'closed') return `${n.name} [KAPALI]`;
-          if (n.status === 'throttled') {
-            return `${n.name} [%${Math.round(n.open_ratio * 100)}]`;
-          }
-          return n.name;
-        },
-        getSize: 11,
-        sizeUnits: 'pixels',
-        getPixelOffset: [0, -16],
-        getColor: (n) => {
-          if (n.status === 'closed' || n.status === 'no_water') return [254, 202, 202, 250];
-          if (n.status === 'throttled' || n.status === 'low_pressure') return [254, 240, 138, 250];
-          if (n.id === selectedValveId) return [255, 255, 255, 255];
-          return [207, 250, 254, 235];
-        },
-        outlineColor: [3, 9, 20, 240],
-        outlineWidth: 3,
-        fontFamily: 'Inter, sans-serif',
-        fontWeight: 600,
-        billboard: true,
-        characterSet: 'auto',
-      }),
-    );
+    let labeledNodes: WaterNode[];
+    if (lod === 0) {
+      labeledNodes = prominentNodes.filter(isCriticalNode).slice(0, 18);
+    } else if (lod === 1) {
+      labeledNodes = prominentNodes
+        .filter(
+          (n) =>
+            isCriticalNode(n) ||
+            n.node_type === 'main_valve' ||
+            n.node_type === 'reservoir' ||
+            n.node_type === 'pump',
+        )
+        .sort((a, b) => Number(isCriticalNode(b)) - Number(isCriticalNode(a)))
+        .slice(0, 55);
+    } else {
+      labeledNodes = prominentNodes.filter(
+        (n) =>
+          n.node_type === 'main_valve' ||
+          n.node_type === 'reservoir' ||
+          n.node_type === 'pump' ||
+          n.status === 'closed' ||
+          n.status === 'throttled' ||
+          n.id === selectedValveId,
+      );
+    }
+
+    if (labeledNodes.length > 0) {
+      overLayers.push(
+        new TextLayer<WaterNode>({
+          id: 'water-valve-labels',
+          data: labeledNodes,
+          pickable: false,
+          getPosition: (n) => [n.lng, n.lat, 32],
+          getText: (n) => {
+            if (n.status === 'closed') return `${n.name} [KAPALI]`;
+            if (n.status === 'throttled') {
+              return `${n.name} [%${Math.round(n.open_ratio * 100)}]`;
+            }
+            return n.name;
+          },
+          getSize: 11,
+          sizeUnits: 'pixels',
+          getPixelOffset: [0, -16],
+          getColor: (n) => {
+            if (n.status === 'closed' || n.status === 'no_water') return [254, 202, 202, 250];
+            if (n.status === 'throttled' || n.status === 'low_pressure') return [254, 240, 138, 250];
+            if (n.id === selectedValveId) return [255, 255, 255, 255];
+            return [207, 250, 254, 235];
+          },
+          outlineColor: [3, 9, 20, 240],
+          outlineWidth: 3,
+          fontFamily: 'Inter, sans-serif',
+          fontWeight: 600,
+          billboard: true,
+          characterSet: 'auto',
+        }),
+      );
+    }
   }
 
-  // 4. Affected Critical Facilities (Core Beacon + Labels)
+  // 4. Affected Critical Facilities (Core Beacon + LOD-capped Labels)
   if (facilities.length > 0) {
     overLayers.push(
       new ScatterplotLayer<AffectedFacility>({
@@ -479,10 +540,22 @@ export function buildWaterStaticLayers({
       }),
     );
 
+    const labeledFacilities =
+      lod === 0
+        ? [...facilities]
+            .sort(
+              (a, b) =>
+                Number(b.impact_level === 'no_water') - Number(a.impact_level === 'no_water'),
+            )
+            .slice(0, 12)
+        : lod === 1
+          ? facilities.slice(0, 30)
+          : facilities;
+
     overLayers.push(
       new TextLayer<AffectedFacility>({
         id: 'water-affected-facilities-labels',
-        data: facilities,
+        data: labeledFacilities,
         pickable: false,
         getPosition: (f) => [f.lng, f.lat, 42],
         getText: (f) => `[${getFacilityLabelTr(f.facility_type, f.domain).toUpperCase()}] ${f.name}`,
@@ -510,6 +583,7 @@ export interface WaterDynamicLayerParams {
   showFlowAnimation: boolean;
   currentTime: number; // 0..WATER_LOOP_LENGTH
   pulse: number; // 0..1 sine wave
+  lod?: ViewportLod;
 }
 
 export interface WaterDynamicLayerBundle {
@@ -520,8 +594,9 @@ export interface WaterDynamicLayerBundle {
 }
 
 /**
- * Lightweight per-frame layers updated smoothly at 60 FPS inside rAF
- * without triggering React re-renders.
+ * Zero-allocation per-frame layers updated smoothly at 60 FPS inside rAF.
+ * Uses WeakMap-cached arrays and GPU uniform properties (`elevationScale`, `widthScale`,
+ * `radiusScale`, `opacity`) so Deck.gl never regenerates CPU attribute buffers on pulse ticks.
  */
 export function buildWaterDynamicLayers({
   network,
@@ -535,7 +610,9 @@ export function buildWaterDynamicLayers({
   let tripsLayer: Layer | null = null;
   let facilityPulseLayer: Layer | null = null;
 
-  // 1. Pulsing Affected Neighborhood Impact Wave Overlay
+  const cached = network ? getWaterDynamicCached(network) : null;
+
+  // 1. Pulsing Affected Neighborhood Impact Wave Overlay (GPU uniform elevationScale + opacity)
   const geojson = network?.affected_neighborhood_geojson;
   if (geojson && Array.isArray(geojson.features) && geojson.features.length > 0) {
     affectedNeighborhoodLayer = new GeoJsonLayer({
@@ -546,37 +623,33 @@ export function buildWaterDynamicLayers({
       filled: true,
       extruded: true,
       wireframe: false,
+      lineJointRounded: true,
+      lineCapRounded: true,
+      lineMiterLimit: 2,
       lineWidthMinPixels: 2,
       lineWidthMaxPixels: 4,
+      elevationScale: 0.8 + pulse * 0.48,
+      opacity: 0.58 + pulse * 0.42,
       getElevation: (f: Feature<Geometry, Record<string, unknown>>) => {
         const lvl = String(f.properties?.impact_level ?? 'low_pressure');
-        return lvl === 'no_water' ? 24 + pulse * 10 : 12 + pulse * 6;
+        return lvl === 'no_water' ? 28 : 15;
       },
       getFillColor: (f: Feature<Geometry, Record<string, unknown>>) => {
         const lvl = String(f.properties?.impact_level ?? 'low_pressure');
-        if (lvl === 'no_water') {
-          return [239, 68, 68, Math.round(58 + pulse * 58)];
-        }
-        return [245, 158, 11, Math.round(44 + pulse * 48)];
+        if (lvl === 'no_water') return [239, 68, 68, 112];
+        return [245, 158, 11, 90];
       },
       getLineColor: (f: Feature<Geometry, Record<string, unknown>>) => {
         const lvl = String(f.properties?.impact_level ?? 'low_pressure');
-        if (lvl === 'no_water') {
-          return [252, 165, 165, Math.round(190 + pulse * 65)];
-        }
-        return [253, 224, 71, Math.round(180 + pulse * 70)];
-      },
-      updateTriggers: {
-        getElevation: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
+        if (lvl === 'no_water') return [252, 165, 165, 245];
+        return [253, 224, 71, 240];
       },
     });
   }
 
-  // 2. Pulsing Magenta-Red Halo on Burst Pipes
-  const burstEdges = network?.edges?.filter((e) => e.status === 'burst') ?? [];
-  if (burstEdges.length > 0) {
+  // 2. Pulsing Magenta-Red Halo on Burst Pipes (GPU uniform widthScale + opacity)
+  const burstEdges = cached?.burstEdges;
+  if (burstEdges && burstEdges.length > 0) {
     burstPulseLayer = new PathLayer<WaterEdge>({
       id: 'water-pipes-burst-pulse',
       data: burstEdges,
@@ -586,16 +659,14 @@ export function buildWaterDynamicLayers({
       widthUnits: 'meters',
       widthMinPixels: 8,
       widthMaxPixels: 28,
+      widthScale: 0.88 + pulse * 0.82,
+      opacity: 0.42 + pulse * 0.58,
       getPath: (e) => {
         const z = getEdgeElevation(e) + 1.4;
         return e.coordinates.map(([lng, lat]): [number, number, number] => [lng, lat, z]);
       },
-      getWidth: (e) => getEdgeWidthMeters(e) * (2.6 + pulse * 1.9),
-      getColor: [244, 63, 94, Math.round(95 + pulse * 140)],
-      updateTriggers: {
-        getWidth: [pulse],
-        getColor: [pulse],
-      },
+      getWidth: (e) => getEdgeWidthMeters(e) * 2.8,
+      getColor: [244, 63, 94, 220],
     });
   }
 
@@ -620,9 +691,9 @@ export function buildWaterDynamicLayers({
     });
   }
 
-  // 4. Pulsing Beacon Rings on Affected Hospitals & Schools
-  const facilities = network?.affected_facilities ?? [];
-  if (facilities.length > 0) {
+  // 4. Pulsing Beacon Rings on Affected Hospitals & Schools (GPU uniform radiusScale + opacity)
+  const facilities = cached?.facilities;
+  if (facilities && facilities.length > 0) {
     facilityPulseLayer = new ScatterplotLayer<AffectedFacility>({
       id: 'water-affected-facilities-pulse',
       data: facilities,
@@ -633,21 +704,14 @@ export function buildWaterDynamicLayers({
       radiusMinPixels: 10,
       radiusMaxPixels: 34,
       lineWidthMinPixels: 2,
+      radiusScale: 0.72 + pulse * 0.96,
+      opacity: 0.3 + (1 - pulse) * 0.7,
       getPosition: (f) => [f.lng, f.lat, 23],
-      getRadius: 42 + pulse * 52,
+      getRadius: 56,
       getFillColor: (f) =>
-        f.impact_level === 'no_water'
-          ? [239, 68, 68, Math.round(90 * (1 - pulse * 0.7))]
-          : [245, 158, 11, Math.round(80 * (1 - pulse * 0.7))],
+        f.impact_level === 'no_water' ? [239, 68, 68, 92] : [245, 158, 11, 82],
       getLineColor: (f) =>
-        f.impact_level === 'no_water'
-          ? [252, 165, 165, Math.round(230 * (1 - pulse * 0.5))]
-          : [253, 224, 71, Math.round(220 * (1 - pulse * 0.5))],
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
-      },
+        f.impact_level === 'no_water' ? [252, 165, 165, 235] : [253, 224, 71, 225],
     });
   }
 

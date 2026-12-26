@@ -373,7 +373,7 @@ async def get_cascade_status(
     """Return live aggregated 5-domain risk scores, 3D cascade links, timeline, hotspots & totals."""
     city_slug = city_registry.normalize_slug(city)
     c_eng = await _ensure_all_engines_ready(db, city_slug)
-    res = c_eng.compute_status()
+    res = dict(c_eng.compute_status())
     res["city"] = city_slug
     return res
 
@@ -397,7 +397,7 @@ async def run_cascade_preset(
     applied = c_eng.apply_preset(payload.preset_id)
     await _persist_applied_to_db(db, applied)
 
-    cascade_status = c_eng.compute_status()
+    cascade_status = dict(c_eng.compute_status())
     cascade_status["city"] = city_slug
     totals = cascade_status["totals"]
     district_label = DISTRICT_DISPLAY_NAMES.get(
@@ -454,7 +454,7 @@ async def reset_cascade_simulation(
     await db.commit()
 
     await _sync_all_engines_to_redis(city_slug)
-    cascade_status = c_eng.compute_status()
+    cascade_status = dict(c_eng.compute_status())
     cascade_status["city"] = city_slug
     await _broadcast_domain_refreshes("cascade_reset", cascade_status, city_slug)
 

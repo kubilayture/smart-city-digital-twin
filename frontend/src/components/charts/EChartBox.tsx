@@ -1,7 +1,31 @@
 import { useEffect, useRef } from 'react';
-import * as echarts from 'echarts';
-import type { ECharts, EChartsCoreOption } from 'echarts';
+import * as echarts from 'echarts/core';
+import type { ECharts, EChartsCoreOption } from 'echarts/core';
+import { BarChart, LineChart, PieChart, RadarChart } from 'echarts/charts';
+import {
+  GridComponent,
+  LegendComponent,
+  MarkLineComponent,
+  RadarComponent,
+  TitleComponent,
+  TooltipComponent,
+} from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { cn } from '../../lib/utils';
+
+echarts.use([
+  LineChart,
+  BarChart,
+  PieChart,
+  RadarChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  MarkLineComponent,
+  RadarComponent,
+  TitleComponent,
+  CanvasRenderer,
+]);
 
 interface EChartBoxProps {
   option: EChartsCoreOption;

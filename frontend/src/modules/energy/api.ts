@@ -26,9 +26,18 @@ async function requestEnergyJson<T>(path: string, init?: RequestInit): Promise<T
 
 export async function fetchEnergyNetwork(
   district: EnergyDistrictFilter = 'all',
+  lod: 0 | 1 | 2 = 2,
+  bbox?: string | null,
 ): Promise<EnergyNetworkResponse> {
+  const params = new URLSearchParams({
+    district,
+    lod: String(lod),
+  });
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
   return requestEnergyJson<EnergyNetworkResponse>(
-    `/energy/network?district=${encodeURIComponent(district)}`,
+    `/energy/network?${params.toString()}`,
   );
 }
 

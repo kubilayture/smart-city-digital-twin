@@ -1,6 +1,7 @@
 import { PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { TripsLayer } from '@deck.gl/geo-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
+import type { ViewportLod } from '../../lib/viewportLod';
 import type {
   ActiveTrafficIncident,
   DiversionRoute,
@@ -35,6 +36,27 @@ export interface TrafficDiversionTripDatum {
   width: number;
 }
 
+interface TrafficDynamicCacheEntry {
+  incidentEdges: TrafficEdge[];
+  incidents: ActiveTrafficIncident[];
+  gridlocked: GridlockedStreet[];
+}
+
+const trafficDynamicCache = new WeakMap<TrafficNetworkResponse, TrafficDynamicCacheEntry>();
+
+function getTrafficDynamicCached(network: TrafficNetworkResponse): TrafficDynamicCacheEntry {
+  let entry = trafficDynamicCache.get(network);
+  if (!entry) {
+    entry = {
+      incidentEdges: (network.edges ?? []).filter((e) => isIncidentEdge(e)),
+      incidents: network.active_incidents ?? [],
+      gridlocked: network.gridlocked_streets ?? [],
+    };
+    trafficDynamicCache.set(network, entry);
+  }
+  return entry;
+}
+
 function getRoadElevation(edge: TrafficEdge): number {
   switch (edge.road_class) {
     case 'highway':
@@ -61,19 +83,31 @@ function getRoadWidthMeters(edge: TrafficEdge): number {
   }
 }
 
+function getRoadClassPriority(edge: TrafficEdge): number {
+  const cls =
+    edge.road_class === 'highway'
+      ? 40000
+      : edge.road_class === 'arterial'
+        ? 30000
+        : edge.road_class === 'collector'
+          ? 20000
+          : 10000;
+  return cls + (edge.current_flow_vph || 0);
+}
+
 function getVehicleTripColor(edge: TrafficEdge): [number, number, number] {
   switch (edge.status) {
     case 'free':
-      return [167, 243, 208]; // bright mint-emerald headlights
+      return [167, 243, 208];
     case 'moderate':
-      return [254, 240, 138]; // warm golden amber
+      return [254, 240, 138];
     case 'congested':
-      return [253, 186, 116]; // vibrant orange
+      return [253, 186, 116];
     case 'gridlock':
-      return [252, 165, 165]; // crawling crimson-red
+      return [252, 165, 165];
     case 'roadwork':
     case 'accident':
-      return [253, 164, 175]; // slow rose
+      return [253, 164, 175];
     default:
       return [224, 249, 255];
   }
@@ -96,15 +130,23 @@ function buildPolylineCumDist(path: [number, number, number][]): {
 
 /**
  * Precomputes smooth GPU TripsLayer trajectories for live vehicles.
- * - Speed reflects `current_speed_kmh` (fast bright streams on free roads, crawling trails on gridlock).
- * - Closed roads emit ZERO vehicles.
+ * Capped by viewport LOD (`80 / 450 / 1200`), prioritizing highways and primary arterials.
  */
 export function buildTrafficVehicleTrips(
   edges: TrafficEdge[],
+  lod: ViewportLod = 2,
 ): TrafficVehicleTripDatum[] {
+  const maxTrips = lod === 0 ? 80 : lod === 1 ? 450 : 1200;
   const trips: TrafficVehicleTripDatum[] = [];
 
-  for (const edge of edges) {
+  const sortedEdges =
+    lod < 2
+      ? [...edges].sort((a, b) => getRoadClassPriority(b) - getRoadClassPriority(a))
+      : edges;
+
+  for (const edge of sortedEdges) {
+    if (trips.length >= maxTrips) break;
+
     if (
       edge.status === 'closed' ||
       edge.incident_type === 'closure' ||
@@ -123,24 +165,28 @@ export function buildTrafficVehicleTrips(
     const { cumDist, totalDist } = buildPolylineCumDist(forwardPath);
     if (totalDist <= 0) continue;
 
-    // Map live speed (km/h) to travel duration in animation units:
-    // ~75 km/h -> 16 units (very fast), ~40 km/h -> 28 units, ~15 km/h -> 56 units, ~5 km/h -> 90 units (crawling)
     const speedClamped = Math.max(4, Math.min(95, edge.current_speed_kmh));
     const duration = Math.max(14, Math.min(92, Math.round(1080 / speedClamped)));
 
-    // Denser stream on higher-flow highways/arterials, sparser on local streets
     const pulsesPerCycle =
-      edge.road_class === 'highway'
-        ? 4
-        : edge.road_class === 'arterial'
-          ? 3
-          : 2;
+      lod === 0
+        ? 2
+        : lod === 1
+          ? edge.road_class === 'highway'
+            ? 3
+            : 2
+          : edge.road_class === 'highway'
+            ? 4
+            : edge.road_class === 'arterial'
+              ? 3
+              : 2;
+
     const spacing = TRAFFIC_LOOP_LENGTH / pulsesPerCycle;
     const color = getVehicleTripColor(edge);
     const width = Math.max(3.4, getRoadWidthMeters(edge) * 0.52);
 
-    // Emit forward direction vehicles (with wraparound offsets so loop is seamless)
     for (let startT = -duration; startT < TRAFFIC_LOOP_LENGTH; startT += spacing) {
+      if (trips.length >= maxTrips) break;
       const timestamps = cumDist.map((d) => startT + (d / totalDist) * duration);
       trips.push({
         id: `${edge.id}-f-${startT.toFixed(1)}`,
@@ -151,8 +197,10 @@ export function buildTrafficVehicleTrips(
       });
     }
 
-    // Emit reverse lane vehicles on multi-lane roads for realistic two-way flow
-    if (edge.lanes >= 2) {
+    // Reverse lane vehicles at LOD >= 1 (at LOD 0 prioritize broader highway coverage)
+    const emitReverse =
+      edge.lanes >= 2 && (lod === 2 || (lod === 1 && edge.road_class === 'highway'));
+    if (emitReverse && trips.length < maxTrips) {
       const reversePath = [...forwardPath].reverse();
       const rev = buildPolylineCumDist(reversePath);
       const halfOffset = spacing * 0.5;
@@ -161,6 +209,7 @@ export function buildTrafficVehicleTrips(
         startT < TRAFFIC_LOOP_LENGTH;
         startT += spacing
       ) {
+        if (trips.length >= maxTrips) break;
         const timestamps = rev.cumDist.map(
           (d) => startT + (d / rev.totalDist) * duration,
         );
@@ -184,10 +233,13 @@ export function buildTrafficVehicleTrips(
  */
 export function buildTrafficDiversionTrips(
   routes: DiversionRoute[],
+  lod: ViewportLod = 2,
 ): TrafficDiversionTripDatum[] {
+  const maxTrips = lod === 0 ? 60 : lod === 1 ? 220 : 480;
   const trips: TrafficDiversionTripDatum[] = [];
 
   for (const route of routes) {
+    if (trips.length >= maxTrips) break;
     if (!Array.isArray(route.coordinates) || route.coordinates.length < 2) {
       continue;
     }
@@ -203,13 +255,14 @@ export function buildTrafficDiversionTrips(
 
     const isPrimary = route.route_rank === 1;
     const color: [number, number, number] = isPrimary
-      ? [125, 211, 252] // bright electric-cyan (#38bdf8 highlight)
-      : [216, 180, 254]; // neon-violet (#a855f7 highlight)
+      ? [125, 211, 252]
+      : [216, 180, 254];
     const duration = isPrimary ? 34 : 44;
-    const spacing = 30;
+    const spacing = lod === 0 ? 45 : 30;
     const width = isPrimary ? 9.5 : 7.5;
 
     for (let startT = -duration; startT < TRAFFIC_LOOP_LENGTH; startT += spacing) {
+      if (trips.length >= maxTrips) break;
       const timestamps = cumDist.map((d) => startT + (d / totalDist) * duration);
       trips.push({
         id: `div-${route.incident_edge_id}-r${route.route_rank}-${startT.toFixed(1)}`,
@@ -236,6 +289,7 @@ export interface TrafficStaticLayerParams {
   selectedEdgeId: string | null;
   showTransitLines: boolean;
   showDiversions: boolean;
+  lod?: ViewportLod;
   callbacks: TrafficLayerCallbacks;
 }
 
@@ -248,13 +302,14 @@ export interface TrafficStaticLayerBundle {
 
 /**
  * Builds stable GPU layers for Traffic mode (rebuilt only when network data,
- * toggles, or road selection changes — never inside the 60 FPS loop).
+ * LOD, toggles, or road selection changes — never inside the 60 FPS loop).
  */
 export function buildTrafficStaticLayers({
   network,
   selectedEdgeId,
   showTransitLines,
   showDiversions,
+  lod = 2,
   callbacks,
 }: TrafficStaticLayerParams): TrafficStaticLayerBundle {
   const transitLayers: Layer[] = [];
@@ -397,7 +452,7 @@ export function buildTrafficStaticLayers({
     );
   }
 
-  // 3. Glowing Alternative Diversion Corridors (static neon guide rail under animated trails)
+  // 3. Glowing Alternative Diversion Corridors
   if (showDiversions && diversionRoutes.length > 0) {
     diversionLayers.push(
       new PathLayer<DiversionRoute>({
@@ -436,7 +491,7 @@ export function buildTrafficStaticLayers({
     );
   }
 
-  // 4. Incident Beacons (Core + [YOL ÇALIŞMASI] / [KAPALI] / [KAZA] Callouts)
+  // 4. Incident Beacons (Core + LOD-capped Callouts)
   if (incidents.length > 0) {
     overLayers.push(
       new ScatterplotLayer<ActiveTrafficIncident>({
@@ -472,10 +527,13 @@ export function buildTrafficStaticLayers({
       }),
     );
 
+    const labeledIncidents =
+      lod === 0 ? incidents.slice(0, 15) : lod === 1 ? incidents.slice(0, 35) : incidents;
+
     overLayers.push(
       new TextLayer<ActiveTrafficIncident>({
         id: 'traffic-incidents-labels',
-        data: incidents,
+        data: labeledIncidents,
         pickable: false,
         getPosition: (inc) => [inc.lng, inc.lat, 44],
         getText: (inc) =>
@@ -494,7 +552,7 @@ export function buildTrafficStaticLayers({
     );
   }
 
-  // 5. Gridlocked Streets Beacons (Core + [KİLİTLENDİ] Callouts)
+  // 5. Gridlocked Streets Beacons (Core + LOD-capped Callouts)
   if (gridlocked.length > 0) {
     overLayers.push(
       new ScatterplotLayer<GridlockedStreet>({
@@ -525,10 +583,15 @@ export function buildTrafficStaticLayers({
       }),
     );
 
+    const gridlockCap = lod === 0 ? 8 : lod === 1 ? 14 : 20;
+    const labeledGridlock = [...gridlocked]
+      .sort((a, b) => (b.vc_ratio || 0) - (a.vc_ratio || 0))
+      .slice(0, gridlockCap);
+
     overLayers.push(
       new TextLayer<GridlockedStreet>({
         id: 'traffic-gridlock-labels',
-        data: gridlocked.slice(0, 12),
+        data: labeledGridlock,
         pickable: false,
         getPosition: (st) => [st.lng, st.lat, 38],
         getText: (st) => `[KİLİTLENDİ] ${st.road_name}`,
@@ -557,6 +620,7 @@ export interface TrafficDynamicLayerParams {
   showDiversions: boolean;
   currentTime: number; // 0..TRAFFIC_LOOP_LENGTH
   pulse: number; // 0..1 sine wave
+  lod?: ViewportLod;
 }
 
 export interface TrafficDynamicLayerBundle {
@@ -568,8 +632,8 @@ export interface TrafficDynamicLayerBundle {
 }
 
 /**
- * Lightweight per-frame layers updated smoothly at 60 FPS inside rAF
- * with zero React re-renders.
+ * Zero-allocation per-frame layers updated smoothly at 60 FPS inside rAF.
+ * Uses WeakMap-cached arrays and GPU shader uniforms (`widthScale`, `radiusScale`, `opacity`).
  */
 export function buildTrafficDynamicLayers({
   network,
@@ -586,9 +650,11 @@ export function buildTrafficDynamicLayers({
   let incidentBeaconPulseLayer: Layer | null = null;
   let gridlockBeaconPulseLayer: Layer | null = null;
 
-  // 1. Pulsing Magenta-Rose Halo on Active Incident Roads
-  const incidentEdges = (network?.edges ?? []).filter((e) => isIncidentEdge(e));
-  if (incidentEdges.length > 0) {
+  const cached = network ? getTrafficDynamicCached(network) : null;
+
+  // 1. Pulsing Magenta-Rose Halo on Active Incident Roads (GPU uniform widthScale + opacity)
+  const incidentEdges = cached?.incidentEdges;
+  if (incidentEdges && incidentEdges.length > 0) {
     incidentRoadPulseLayer = new PathLayer<TrafficEdge>({
       id: 'traffic-incident-road-pulse',
       data: incidentEdges,
@@ -598,16 +664,14 @@ export function buildTrafficDynamicLayers({
       widthUnits: 'meters',
       widthMinPixels: 8,
       widthMaxPixels: 30,
+      widthScale: 0.88 + pulse * 0.82,
+      opacity: 0.42 + pulse * 0.58,
       getPath: (e) => {
         const z = getRoadElevation(e) + 1.4;
         return e.coordinates.map(([lng, lat]): [number, number, number] => [lng, lat, z]);
       },
-      getWidth: (e) => getRoadWidthMeters(e) * (2.4 + pulse * 1.9),
-      getColor: [244, 63, 94, Math.round(95 + pulse * 145)],
-      updateTriggers: {
-        getWidth: [pulse],
-        getColor: [pulse],
-      },
+      getWidth: (e) => getRoadWidthMeters(e) * 2.6,
+      getColor: [244, 63, 94, 225],
     });
   }
 
@@ -653,9 +717,9 @@ export function buildTrafficDynamicLayers({
     });
   }
 
-  // 4. Pulsing Beacon Rings at Active Incidents
-  const incidents = network?.active_incidents ?? [];
-  if (incidents.length > 0) {
+  // 4. Pulsing Beacon Rings at Active Incidents (GPU uniform radiusScale + opacity)
+  const incidents = cached?.incidents;
+  if (incidents && incidents.length > 0) {
     incidentBeaconPulseLayer = new ScatterplotLayer<ActiveTrafficIncident>({
       id: 'traffic-incidents-pulse',
       data: incidents,
@@ -666,21 +730,18 @@ export function buildTrafficDynamicLayers({
       radiusMinPixels: 12,
       radiusMaxPixels: 42,
       lineWidthMinPixels: 2,
+      radiusScale: 0.68 + pulse * 1.0,
+      opacity: 0.28 + (1 - pulse) * 0.72,
       getPosition: (inc) => [inc.lng, inc.lat, 23],
-      getRadius: 46 + pulse * 68,
-      getFillColor: [244, 63, 94, Math.round(95 * (1 - pulse * 0.72))],
-      getLineColor: [253, 164, 175, Math.round(240 * (1 - pulse * 0.55))],
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
-      },
+      getRadius: 68,
+      getFillColor: [244, 63, 94, 95],
+      getLineColor: [253, 164, 175, 240],
     });
   }
 
-  // 5. Pulsing Beacon Rings on Newly Gridlocked Streets
-  const gridlocked = network?.gridlocked_streets ?? [];
-  if (gridlocked.length > 0) {
+  // 5. Pulsing Beacon Rings on Newly Gridlocked Streets (GPU uniform radiusScale + opacity)
+  const gridlocked = cached?.gridlocked;
+  if (gridlocked && gridlocked.length > 0) {
     gridlockBeaconPulseLayer = new ScatterplotLayer<GridlockedStreet>({
       id: 'traffic-gridlock-pulse',
       data: gridlocked,
@@ -691,15 +752,12 @@ export function buildTrafficDynamicLayers({
       radiusMinPixels: 9,
       radiusMaxPixels: 30,
       lineWidthMinPixels: 1.8,
+      radiusScale: 0.68 + pulse * 0.96,
+      opacity: 0.28 + (1 - pulse) * 0.72,
       getPosition: (st) => [st.lng, st.lat, 21],
-      getRadius: 34 + pulse * 48,
-      getFillColor: [239, 68, 68, Math.round(80 * (1 - pulse * 0.72))],
-      getLineColor: [252, 165, 165, Math.round(220 * (1 - pulse * 0.55))],
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
-      },
+      getRadius: 50,
+      getFillColor: [239, 68, 68, 82],
+      getLineColor: [252, 165, 165, 225],
     });
   }
 

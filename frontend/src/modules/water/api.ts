@@ -31,9 +31,18 @@ export async function fetchWaterDams(): Promise<WaterDamsResponse> {
 
 export async function fetchWaterNetwork(
   district: WaterDistrictFilter = 'all',
+  lod: 0 | 1 | 2 = 2,
+  bbox?: string | null,
 ): Promise<WaterNetworkResponse> {
+  const params = new URLSearchParams({
+    district,
+    lod: String(lod),
+  });
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
   return requestWaterJson<WaterNetworkResponse>(
-    `/water/network?district=${encodeURIComponent(district)}`,
+    `/water/network?${params.toString()}`,
   );
 }
 

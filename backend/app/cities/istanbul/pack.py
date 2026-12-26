@@ -8,6 +8,7 @@ from app.cities.base import CameraConfig, CityPack, OpenDataConfig, PilotDistric
 
 
 async def _seed_istanbul(session: AsyncSession) -> None:
+    from app.cities.istanbul.coverage import seed_istanbul_full_coverage
     from app.ingestion.istanbul_seed import seed_istanbul_if_empty
     from app.modules.education.seed import seed_education_network
     from app.modules.energy.seed import seed_energy_network
@@ -21,6 +22,7 @@ async def _seed_istanbul(session: AsyncSession) -> None:
     await seed_energy_network(session)
     await seed_health_network(session)
     await seed_education_network(session)
+    await seed_istanbul_full_coverage(session)
 
 
 CITY_PACK = CityPack(

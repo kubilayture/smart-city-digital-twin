@@ -1,35 +1,8 @@
+import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
 import type { HealthFacility, HealthFacilityStatus } from './types';
 
 export const HEALTH_DISTRICT_LABELS_TR: Record<string, string> = {
-  all: 'Tümü',
-  kadikoy: 'Kadıköy',
-  besiktas: 'Beşiktaş',
-  fatih: 'Fatih',
-  citywide: 'Şehir Geneli',
-  basaksehir: 'Başakşehir',
-  sisli: 'Şişli',
-  uskudar: 'Üsküdar',
-  umraniye: 'Ümraniye',
-  kartal: 'Kartal',
-  bakirkoy: 'Bakırköy',
-  sariyer: 'Sarıyer',
-  pendik: 'Pendik',
-  beyoglu: 'Beyoğlu',
-  maltepe: 'Maltepe',
-  atasehir: 'Ataşehir',
-  zeytinburnu: 'Zeytinburnu',
-  eyupsultan: 'Eyüpsultan',
-  gaziosmanpasa: 'Gaziosmanpaşa',
-  bahcelievler: 'Bahçelievler',
-  cankaya: 'Çankaya',
-  yenimahalle: 'Yenimahalle',
-  kecioren: 'Keçiören',
-  altindag: 'Altındağ',
-  mamak: 'Mamak',
-  etimesgut: 'Etimesgut',
-  sincan: 'Sincan',
-  golbasi: 'Gölbaşı',
-  pursaklar: 'Pursaklar',
+  ...ALL_DISTRICTS_TR,
 };
 
 export const PILOT_SLUGS = new Set(['kadikoy', 'besiktas', 'fatih', 'cankaya', 'yenimahalle']);
@@ -146,8 +119,7 @@ export function getFacilityTypeLabelTr(facilityType?: string): string {
 }
 
 export function getDistrictLabelTr(slug?: string): string {
-  if (!slug) return 'İstanbul';
-  return HEALTH_DISTRICT_LABELS_TR[slug] ?? slug;
+  return getDistrictNameTr(slug);
 }
 
 export function isHospitalFacility(f: Pick<HealthFacility, 'facility_type' | 'bed_capacity'>): boolean {

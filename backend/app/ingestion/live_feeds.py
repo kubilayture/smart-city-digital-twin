@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -44,6 +45,76 @@ WMO_WEATHER_TR: dict[int, str] = {
 }
 
 
+EMSC_REGION_TR: dict[str, str] = {
+    "WESTERN TURKEY": "Batı Anadolu",
+    "CENTRAL TURKEY": "İç Anadolu",
+    "NORTHWESTERN TURKEY": "Kuzeybatı Anadolu / Marmara",
+    "NORTHERN TURKEY": "Kuzey Anadolu / Karadeniz",
+    "NORTHEASTERN TURKEY": "Kuzeydoğu Anadolu",
+    "EASTERN TURKEY": "Doğu Anadolu",
+    "SOUTHEASTERN TURKEY": "Güneydoğu Anadolu",
+    "SOUTHERN TURKEY": "Güney Anadolu / Akdeniz",
+    "SOUTHWESTERN TURKEY": "Güneybatı Anadolu",
+    "TURKEY": "Türkiye",
+    "NEAR COAST OF WESTERN TURKEY": "Batı Anadolu Kıyıları",
+    "NEAR THE COAST OF WESTERN TURKEY": "Batı Anadolu Kıyıları",
+    "OFF COAST OF WESTERN TURKEY": "Batı Anadolu Açıkları",
+    "NEAR SOUTH COAST OF WESTERN TURKEY": "Güneybatı Anadolu Kıyıları",
+    "NEAR NORTH COAST OF TURKEY": "Kuzey Anadolu Kıyıları",
+    "TURKEY-SYRIA BORDER REGION": "Türkiye–Suriye Sınır Bölgesi",
+    "TURKEY-IRAN BORDER REGION": "Türkiye–İran Sınır Bölgesi",
+    "TURKEY-IRAQ BORDER REGION": "Türkiye–Irak Sınır Bölgesi",
+    "TURKEY-ARMENIA BORDER REGION": "Türkiye–Ermenistan Sınır Bölgesi",
+    "TURKEY-GEORGIA BORDER REGION": "Türkiye–Gürcistan Sınır Bölgesi",
+    "GREECE-TURKEY BORDER REGION": "Türkiye–Yunanistan Sınır Bölgesi",
+    "TURKEY-GREECE BORDER REGION": "Türkiye–Yunanistan Sınır Bölgesi",
+    "BULGARIA-GREECE-TURKEY BORDER REGION": "Trakya / Sınır Bölgesi",
+    "AEGEAN SEA": "Ege Denizi",
+    "NORTHERN AEGEAN SEA": "Kuzey Ege Denizi",
+    "SOUTHERN AEGEAN SEA": "Güney Ege Denizi",
+    "EASTERN AEGEAN SEA": "Doğu Ege Denizi",
+    "SEA OF MARMARA": "Marmara Denizi",
+    "MARMARA SEA": "Marmara Denizi",
+    "BLACK SEA": "Karadeniz",
+    "EASTERN MEDITERRANEAN SEA": "Doğu Akdeniz",
+    "MEDITERRANEAN SEA": "Akdeniz",
+    "DODECANESE ISLANDS, GREECE": "Oniki Adalar / Ege",
+    "DODECANESE ISLANDS": "Oniki Adalar / Ege",
+    "DODECANESE ISLANDS-TURKEY BORDER REGION": "Oniki Adalar / Ege Açıkları",
+    "GREECE": "Yunanistan / Ege",
+    "NORTHERN GREECE": "Kuzey Yunanistan / Ege",
+    "CENTRAL GREECE": "Orta Yunanistan / Ege",
+    "SOUTHERN GREECE": "Güney Yunanistan",
+    "CRETE, GREECE": "Girit Açıkları",
+    "CRETE": "Girit Açıkları",
+    "CYPRUS REGION": "Kıbrıs Açıkları",
+    "CYPRUS": "Kıbrıs",
+    "BULGARIA": "Bulgaristan",
+    "ROMANIA": "Romanya",
+    "GEORGIA": "Gürcistan",
+    "ARMENIA": "Ermenistan",
+    "SYRIA": "Suriye",
+    "IRAQ": "Irak",
+    "NORTHWESTERN IRAN": "Kuzeybatı İran",
+    "WESTERN IRAN": "Batı İran",
+}
+
+
+def _translate_emsc_region_tr(place: str) -> str:
+    """Translate EMSC Flynn-Engdahl English region labels to Turkish; keep unrecognized labels."""
+    raw = (place or "").strip()
+    if not raw:
+        return "Türkiye"
+    normalized = re.sub(r"\s+", " ", raw.upper())
+    if normalized in EMSC_REGION_TR:
+        return EMSC_REGION_TR[normalized]
+    # Also handle minor variations like "OFF THE COAST OF WESTERN TURKEY"
+    compact = normalized.replace("THE ", "").strip()
+    if compact in EMSC_REGION_TR:
+        return EMSC_REGION_TR[compact]
+    return raw
+
+
 def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     r = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -64,6 +135,9 @@ async def fetch_city_weather(city_slug: str = DEFAULT_CITY_SLUG, force_refresh: 
             cached = await get_redis().get(cache_key)
             if cached:
                 parsed = json.loads(cached)
+                for ev in parsed.get("events") or []:
+                    if isinstance(ev, dict) and "place" in ev:
+                        ev["place"] = _translate_emsc_region_tr(str(ev["place"]))
                 parsed["cached"] = True
                 return parsed
         except Exception:
@@ -180,6 +254,9 @@ async def fetch_city_seismic(city_slug: str = DEFAULT_CITY_SLUG, force_refresh: 
             cached = await get_redis().get(cache_key)
             if cached:
                 parsed = json.loads(cached)
+                for ev in parsed.get("events") or []:
+                    if isinstance(ev, dict) and "place" in ev:
+                        ev["place"] = _translate_emsc_region_tr(str(ev["place"]))
                 parsed["cached"] = True
                 return parsed
         except Exception:
@@ -232,7 +309,9 @@ async def fetch_city_seismic(city_slug: str = DEFAULT_CITY_SLUG, force_refresh: 
                             "id": str(feat.get("id") or props.get("unid") or f"eq_{len(events)}"),
                             "magnitude": mag,
                             "depth_km": depth_km,
-                            "place": str(props.get("flynn_region") or "Türkiye"),
+                            "place": _translate_emsc_region_tr(
+                                str(props.get("flynn_region") or "Türkiye")
+                            ),
                             "time": str(props.get("time") or now_iso),
                             "lng": round(e_lng, 4),
                             "lat": round(e_lat, 4),
@@ -290,6 +369,9 @@ async def fetch_city_air_quality(
             cached = await get_redis().get(cache_key)
             if cached:
                 parsed = json.loads(cached)
+                for ev in parsed.get("events") or []:
+                    if isinstance(ev, dict) and "place" in ev:
+                        ev["place"] = _translate_emsc_region_tr(str(ev["place"]))
                 parsed["cached"] = True
                 return parsed
         except Exception:
@@ -390,6 +472,9 @@ async def fetch_city_hydrology(
             cached = await get_redis().get(cache_key)
             if cached:
                 parsed = json.loads(cached)
+                for ev in parsed.get("events") or []:
+                    if isinstance(ev, dict) and "place" in ev:
+                        ev["place"] = _translate_emsc_region_tr(str(ev["place"]))
                 parsed["cached"] = True
                 return parsed
         except Exception:

@@ -66,14 +66,15 @@ export function BottomScenarioBar() {
   const queryClient = useQueryClient();
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
   const cities = useCommandStore((s) => s.cities);
+  const rightDrawerOpen = useCommandStore((s) => s.rightDrawerOpen);
   const activeCity = cities.find((c) => c.slug === activeCitySlug) ?? cities[0];
   const dynamicPilots = activeCity?.pilots ?? [];
   const firstPilot = dynamicPilots[0];
   const secondPilot = dynamicPilots[1] ?? firstPilot;
 
-  const WATER_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: `${p.name} Şebekesi` }));
-  const TRAFFIC_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: `${p.name} Arterleri` }));
-  const ENERGY_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: `${p.name} Şebekesi` }));
+  const WATER_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: p.name }));
+  const TRAFFIC_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: p.name }));
+  const ENERGY_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: p.name }));
   const HEALTH_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: p.name }));
   const EDUCATION_PILOTS = dynamicPilots.map((p) => ({ slug: p.slug, label: p.name }));
 
@@ -179,7 +180,7 @@ export function BottomScenarioBar() {
   const isCrisisMutating = useCrisisStore((s) => s.isMutating);
 
   const { data: cascadePresetsData } = useCascadePresetsQuery(isCrisisMode);
-  const { data: cascadeStatus } = useCascadeStatusQuery(isCrisisMode);
+  const { data: cascadeStatus } = useCascadeStatusQuery(isCrisisMode || scenariosDrawerOpen);
   const {
     runMutation: crisisRunMutation,
     resetMutation: crisisResetMutation,
@@ -539,14 +540,22 @@ export function BottomScenarioBar() {
       setFormError('Lütfen bir senaryo adı girin.');
       return;
     }
+    const snapshotParameters: Record<string, unknown> = {
+      module: activeModule,
+      captured_at: new Date().toISOString(),
+    };
+    if (cascadeStatus) {
+      snapshotParameters.preset_id = cascadeStatus.active_preset?.id ?? null;
+      snapshotParameters.overall_risk_score = Math.round(
+        safeCrisisNum(cascadeStatus.overall_risk_score, 0),
+      );
+      snapshotParameters.totals = cascadeStatus.totals ?? {};
+    }
     createMutation.mutate({
       name: trimmed,
       description: description.trim() || `${modCfg.label} modülü What-If anlık görüntüsü`,
-      domain: modCfg.domain,
-      parameters: {
-        module: activeModule,
-        captured_at: new Date().toISOString(),
-      },
+      domain: activeModule === 'crisis' ? 'crisis' : modCfg.domain,
+      parameters: snapshotParameters,
     });
   };
 
@@ -555,10 +564,15 @@ export function BottomScenarioBar() {
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-3 z-20 flex flex-col items-center px-3">
-      {/* Slide-up What-If Scenarios Drawer */}
+    <div
+      className={cn(
+        'pointer-events-none fixed bottom-3 z-20 flex flex-col items-center transition-all duration-300 left-3 md:left-[164px]',
+        rightDrawerOpen ? 'right-3 lg:right-[388px] xl:right-[412px]' : 'right-3',
+      )}
+    >
+      {/* Slide-up What-If Scenarios Drawer — constrained inside free map bounds */}
       {scenariosDrawerOpen && (
-        <div className="hud-glass pointer-events-auto mb-2.5 w-full max-w-[680px] rounded-2xl p-4 shadow-2xl">
+        <div className="hud-glass pointer-events-auto mb-2.5 w-full max-w-full rounded-2xl p-4 shadow-2xl xl:max-w-[660px]">
           <div className="flex items-center justify-between border-b border-cyan-500/15 pb-2.5">
             <div className="flex items-center gap-2">
               <FlaskConical className="h-4 w-4 text-cyan-300" />
@@ -576,7 +590,7 @@ export function BottomScenarioBar() {
                   setScenariosDrawerOpen(false);
                   openCompareModal();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-purple-400/50 bg-purple-500/20 px-2.5 py-1 text-[11px] font-semibold text-purple-100 transition hover:bg-purple-500/35 cursor-pointer"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-purple-400/50 bg-purple-500/20 px-2.5 py-1 text-[11px] font-semibold text-purple-100 transition hover:bg-purple-500/35 cursor-pointer"
                 title="Kayıtlı senaryoları yan yana karşılaştır"
               >
                 <GitCompareArrows className="h-3.5 w-3.5 text-purple-300" />
@@ -616,7 +630,7 @@ export function BottomScenarioBar() {
               <button
                 type="submit"
                 disabled={createMutation.isPending}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-500/25 px-3 py-1.5 text-xs font-semibold text-cyan-100 border border-cyan-400/40 transition hover:bg-cyan-500/35 disabled:opacity-50 cursor-pointer"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/25 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/35 disabled:opacity-50 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {createMutation.isPending ? 'Kaydediliyor...' : 'Senaryoyu Kaydet'}
@@ -652,7 +666,7 @@ export function BottomScenarioBar() {
                             {sc.name}
                           </span>
                           {sc.domain && (
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
                               {DOMAIN_LABELS[sc.domain] ?? sc.domain}
                             </span>
                           )}
@@ -696,27 +710,31 @@ export function BottomScenarioBar() {
         </div>
       )}
 
-      {/* Main Bottom Floating Scenario Bar */}
-      <div className="hud-glass pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl px-3.5 py-2">
-        <div className="flex items-center gap-2 pr-1">
+      {/* Main Single-Row Bottom Floating Scenario Bar */}
+      <div className="hud-glass hud-scroll pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap pr-0.5">
           <span
-            className="h-2 w-2 rounded-full"
+            className="h-2 w-2 shrink-0 rounded-full"
             style={{
               backgroundColor: modCfg.colorHex,
               boxShadow: `0 0 10px ${modCfg.colorHex}`,
             }}
           />
-          <span className="text-xs font-semibold text-slate-100">{modCfg.label}</span>
-          <span className="hidden text-[11px] text-slate-400 sm:inline">• {modCfg.phaseNote}</span>
+          <span className="whitespace-nowrap text-xs font-semibold text-slate-100">
+            <span className="2xl:hidden">{modCfg.shortLabel}</span>
+            <span className="hidden 2xl:inline">{modCfg.label}</span>
+          </span>
+          <span className="hidden whitespace-nowrap text-[11px] text-slate-400 2xl:inline">
+            • {modCfg.phaseNote}
+          </span>
         </div>
 
-        <div className="hidden h-4 w-px bg-cyan-500/20 sm:block" />
+        <div className="h-4 w-px shrink-0 bg-cyan-500/20" />
 
-        {/* Water & Traffic Live Controls vs Phase 0 Previews */}
+        {/* Module-Specific Live Action Controls (strictly single-row) */}
         {isWaterMode ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Pilot Network Quick Switcher */}
-            <div className="flex items-center gap-1 rounded-xl border border-cyan-500/20 bg-slate-950/65 p-0.5">
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-cyan-500/20 bg-slate-950/65 p-0.5">
               {WATER_PILOTS.map((p) => {
                 const active = activePilotSlug === p.slug;
                 return (
@@ -725,7 +743,7 @@ export function BottomScenarioBar() {
                     type="button"
                     onClick={() => flyToPreset(p.slug)}
                     className={cn(
-                      'rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
+                      'shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
                       active
                         ? 'bg-cyan-500/25 text-cyan-100 shadow-[0_0_12px_rgba(6,182,212,0.28)]'
                         : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100',
@@ -737,49 +755,47 @@ export function BottomScenarioBar() {
               })}
             </div>
 
-            {/* Flow Animation Toggle */}
             <button
               type="button"
               onClick={toggleFlowAnimation}
               title="Boru içi canlı su akış parçacıklarını aç/kapat"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer',
                 showFlowAnimation
                   ? 'border-cyan-400/50 bg-cyan-500/18 text-cyan-200 hover:bg-cyan-500/28'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
               )}
             >
-              <Waves className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Su Akışı</span>
+              <Waves className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">Su Akışı</span>
             </button>
 
-            {/* 1-Click Kadıköy Main Valve Demo or Reset */}
             {!hasWaterImpact ? (
               <button
                 type="button"
                 disabled={isWaterMutating}
                 onClick={handleKadikoyValveDemo}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/18 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50 cursor-pointer"
+                title={`Vana Testi (${waterDemoLabel})`}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/50 bg-amber-500/18 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50 cursor-pointer"
               >
-                <Zap className="h-3.5 w-3.5 text-amber-300" />
-                <span>Vana Testi ({waterDemoLabel})</span>
+                <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span>Vana Testi</span>
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isWaterMutating}
                 onClick={() => resetMutation.mutate('all')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-red-400/60 bg-red-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-red-100 shadow-[0_0_14px_rgba(239,68,68,0.28)] transition hover:bg-red-500/35 disabled:opacity-50 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-red-400/60 bg-red-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-red-100 shadow-[0_0_14px_rgba(239,68,68,0.28)] transition hover:bg-red-500/35 disabled:opacity-50 cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Tümünü Sıfırla</span>
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Sıfırla</span>
               </button>
             )}
           </div>
         ) : isTrafficMode ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Pilot Corridor Quick Switcher */}
-            <div className="flex items-center gap-1 rounded-xl border border-amber-500/20 bg-slate-950/65 p-0.5">
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-amber-500/20 bg-slate-950/65 p-0.5">
               {TRAFFIC_PILOTS.map((p) => {
                 const active = activePilotSlug === p.slug;
                 return (
@@ -788,7 +804,7 @@ export function BottomScenarioBar() {
                     type="button"
                     onClick={() => flyToPreset(p.slug)}
                     className={cn(
-                      'rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
+                      'shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
                       active
                         ? 'bg-amber-500/25 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.28)]'
                         : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100',
@@ -800,65 +816,62 @@ export function BottomScenarioBar() {
               })}
             </div>
 
-            {/* Live Vehicle Flow Toggle */}
             <button
               type="button"
               onClick={toggleVehicleFlow}
               title="Canlı 3B araç akış parçacıklarını aç/kapat"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer',
                 showVehicleFlow
                   ? 'border-amber-400/50 bg-amber-500/18 text-amber-200 hover:bg-amber-500/28'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
               )}
             >
-              <Car className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Araç Akışı</span>
+              <Car className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">Akış</span>
             </button>
 
-            {/* Transit / Rail System Toggle */}
             <button
               type="button"
               onClick={toggleTransitLines}
               title="Metro, Metrobüs, Marmaray ve Tramvay hatlarını göster/gizle"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer',
                 showTransitLines
                   ? 'border-sky-400/50 bg-sky-500/18 text-sky-200 hover:bg-sky-500/28'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
               )}
             >
-              <TrainFront className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Raylı Sistem</span>
+              <TrainFront className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">Raylı</span>
             </button>
 
-            {/* 1-Click Bağdat Cad. Roadwork Demo or Reset */}
             {!hasTrafficImpact ? (
               <button
                 type="button"
                 disabled={isTrafficMutating}
                 onClick={handleBagdatRoadworkDemo}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/32 disabled:opacity-50 cursor-pointer"
+                title={`Yol Çalışması Testi (${trafficDemoLabel})`}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/55 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/32 disabled:opacity-50 cursor-pointer"
               >
-                <Construction className="h-3.5 w-3.5 text-amber-300" />
-                <span>Yol Çalışması Testi ({trafficDemoLabel})</span>
+                <Construction className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span>Yol Testi</span>
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isTrafficMutating}
                 onClick={() => trafficResetMutation.mutate('all')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.28)] transition hover:bg-rose-500/35 disabled:opacity-50 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-rose-400/60 bg-rose-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.28)] transition hover:bg-rose-500/35 disabled:opacity-50 cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Tümünü Sıfırla</span>
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Sıfırla</span>
               </button>
             )}
           </div>
         ) : isEnergyMode ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Pilot Energy Grid Quick Switcher */}
-            <div className="flex items-center gap-1 rounded-xl border border-purple-500/25 bg-slate-950/65 p-0.5">
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-purple-500/25 bg-slate-950/65 p-0.5">
               {ENERGY_PILOTS.map((p) => {
                 const active = activePilotSlug === p.slug;
                 return (
@@ -867,7 +880,7 @@ export function BottomScenarioBar() {
                     type="button"
                     onClick={() => flyToPreset(p.slug)}
                     className={cn(
-                      'rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
+                      'shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
                       active
                         ? 'bg-purple-500/28 text-purple-100 shadow-[0_0_12px_rgba(168,85,247,0.3)]'
                         : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100',
@@ -879,65 +892,62 @@ export function BottomScenarioBar() {
               })}
             </div>
 
-            {/* Power Flow Pulses Toggle */}
             <button
               type="button"
               onClick={togglePowerFlow}
               title="Canlı elektrik akımı darbelerini aç/kapat"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer',
                 showPowerFlow
                   ? 'border-purple-400/55 bg-purple-500/20 text-purple-200 hover:bg-purple-500/30'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
               )}
             >
-              <Activity className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Enerji Akışı</span>
+              <Activity className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">Akış</span>
             </button>
 
-            {/* Backup Ring Ties Toggle */}
             <button
               type="button"
               onClick={toggleBackupTies}
               title="Yedek ring fider hatlarını göster/gizle"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer',
                 showBackupTies
                   ? 'border-cyan-400/50 bg-cyan-500/18 text-cyan-200 hover:bg-cyan-500/28'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
               )}
             >
-              <GitBranch className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Yedek Ring</span>
+              <GitBranch className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden 2xl:inline">Ring</span>
             </button>
 
-            {/* 1-Click Beşiktaş 154 kV Substation Fault Test or Reset */}
             {!hasEnergyImpact ? (
               <button
                 type="button"
                 disabled={isEnergyMutating}
                 onClick={handleBesiktasSubstationDemo}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-purple-400/60 bg-purple-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-purple-100 transition hover:bg-purple-500/35 disabled:opacity-50 cursor-pointer"
+                title={`Trafo Testi (${energyDemoLabel})`}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-purple-400/60 bg-purple-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-purple-100 transition hover:bg-purple-500/35 disabled:opacity-50 cursor-pointer"
               >
-                <ZapOff className="h-3.5 w-3.5 text-purple-300" />
-                <span>Trafo Testi ({energyDemoLabel})</span>
+                <ZapOff className="h-3.5 w-3.5 shrink-0 text-purple-300" />
+                <span>Trafo Testi</span>
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isEnergyMutating}
                 onClick={() => energyResetMutation.mutate('all')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-red-400/60 bg-red-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-red-100 shadow-[0_0_14px_rgba(239,68,68,0.28)] transition hover:bg-red-500/35 disabled:opacity-50 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-red-400/60 bg-red-500/22 px-2.5 py-1.5 text-[11px] font-semibold text-red-100 shadow-[0_0_14px_rgba(239,68,68,0.28)] transition hover:bg-red-500/35 disabled:opacity-50 cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Tümünü Sıfırla</span>
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Sıfırla</span>
               </button>
             )}
           </div>
         ) : isHealthMode ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Pilot Health District Switcher */}
-            <div className="flex items-center gap-1 rounded-xl border border-emerald-500/25 bg-slate-950/65 p-0.5">
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-emerald-500/25 bg-slate-950/65 p-0.5">
               {HEALTH_PILOTS.map((p) => {
                 const active = activePilotSlug === p.slug;
                 return (
@@ -946,7 +956,7 @@ export function BottomScenarioBar() {
                     type="button"
                     onClick={() => flyToPreset(p.slug)}
                     className={cn(
-                      'rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
+                      'shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
                       active
                         ? 'bg-emerald-500/28 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
                         : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100',
@@ -958,56 +968,50 @@ export function BottomScenarioBar() {
               })}
             </div>
 
-            {/* Map Incident Pin-Mode Toggle */}
             <button
               type="button"
               onClick={toggleIsochronePinMode}
               title="Haritada herhangi bir noktaya tıklayıp 5/10/15 dk ambulans erişim alanı oluşturun"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer',
                 isochronePinMode
                   ? 'border-cyan-300/75 bg-cyan-500/28 text-cyan-50 shadow-[0_0_14px_rgba(6,182,212,0.38)]'
                   : 'border-emerald-400/45 bg-emerald-500/16 text-emerald-200 hover:bg-emerald-500/28',
               )}
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span>Olay Noktası Seç</span>
+              <Crosshair className="h-3.5 w-3.5 shrink-0" />
+              <span>112 Noktası</span>
             </button>
 
-            {/* 1-Click Çapa ER Surge + Fatih Aksaray 112 Isochrone Crisis Demo */}
             <button
               type="button"
               disabled={isHealthMutating}
               onClick={handleCapaCrisisDemo}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-400/60 bg-red-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-red-100 transition hover:bg-red-500/32 disabled:opacity-50 cursor-pointer"
+              title={`Acil Kriz Testi (${healthDemoLabel})`}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-red-400/60 bg-red-500/20 px-2 py-1.5 text-[11px] font-semibold text-red-100 transition hover:bg-red-500/32 disabled:opacity-50 cursor-pointer"
             >
-              <Siren className="h-3.5 w-3.5 text-red-300" />
-              <span>Acil Kriz Testi ({healthDemoLabel})</span>
+              <Siren className="h-3.5 w-3.5 shrink-0 text-red-300" />
+              <span>Acil Testi</span>
             </button>
 
-            {/* Reset Health Simulation */}
-            <button
-              type="button"
-              disabled={isHealthMutating || !hasHealthImpact}
-              onClick={() => {
-                setIsochronePinMode(false);
-                healthResetMutation.mutate('all');
-              }}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-45 cursor-pointer',
-                hasHealthImpact
-                  ? 'border-amber-400/60 bg-amber-500/22 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.25)] hover:bg-amber-500/34'
-                  : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
-              )}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Tümünü Sıfırla</span>
-            </button>
+            {hasHealthImpact && (
+              <button
+                type="button"
+                disabled={isHealthMutating}
+                onClick={() => {
+                  setIsochronePinMode(false);
+                  healthResetMutation.mutate('all');
+                }}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/60 bg-amber-500/22 px-2 py-1.5 text-[11px] font-semibold text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.25)] transition hover:bg-amber-500/34 disabled:opacity-45 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Sıfırla</span>
+              </button>
+            )}
           </div>
         ) : isEducationMode ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Pilot Education District Switcher */}
-            <div className="flex items-center gap-1 rounded-xl border border-indigo-500/25 bg-slate-950/65 p-0.5">
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-indigo-500/25 bg-slate-950/65 p-0.5">
               {EDUCATION_PILOTS.map((p) => {
                 const active = activePilotSlug === p.slug;
                 return (
@@ -1016,7 +1020,7 @@ export function BottomScenarioBar() {
                     type="button"
                     onClick={() => flyToPreset(p.slug)}
                     className={cn(
-                      'rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
+                      'shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer',
                       active
                         ? 'bg-indigo-500/28 text-indigo-100 shadow-[0_0_12px_rgba(99,102,241,0.32)]'
                         : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100',
@@ -1028,23 +1032,21 @@ export function BottomScenarioBar() {
               })}
             </div>
 
-            {/* Map Placement Mode Toggle */}
             <button
               type="button"
               onClick={toggleEducationPlacementMode}
               title="Haritada herhangi bir noktaya tıklayıp yeni okul veya kütüphane yerleştirin"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer',
                 educationPlacementMode
                   ? 'border-emerald-300/75 bg-emerald-500/28 text-emerald-50 shadow-[0_0_14px_rgba(16,185,129,0.4)]'
                   : 'border-indigo-400/45 bg-indigo-500/18 text-indigo-100 hover:bg-indigo-500/28',
               )}
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span>Yeni Tesis Yerleştir</span>
+              <Crosshair className="h-3.5 w-3.5 shrink-0" />
+              <span>Tesis Ekle</span>
             </button>
 
-            {/* Quick Morning School Rush-Hour Shuttle Toggle */}
             <button
               type="button"
               disabled={isEducationMutating}
@@ -1056,50 +1058,45 @@ export function BottomScenarioBar() {
               }
               title="Sabah 07:30 okul servisi trafik zonlarını aç/kapat"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer',
                 isMorningRushActive
                   ? 'border-amber-400/70 bg-amber-500/26 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.32)]'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-amber-400/45 hover:text-amber-100',
               )}
             >
-              <Bus className="h-3.5 w-3.5 text-amber-300" />
-              <span>Sabah Servis Modu</span>
+              <Bus className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>Servis</span>
             </button>
 
-            {/* 1-Click Fatih Karagümrük New School Test */}
             <button
               type="button"
               disabled={isEducationMutating}
               onClick={handleFatihKaragumrukSchoolDemo}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-500/32 disabled:opacity-50 cursor-pointer"
+              title={`Yeni Okul Testi (${eduDemoLabel})`}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-2 py-1.5 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-500/32 disabled:opacity-50 cursor-pointer"
             >
-              <GraduationCap className="h-3.5 w-3.5 text-emerald-300" />
-              <span>Yeni Okul Testi ({eduDemoLabel})</span>
+              <GraduationCap className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span>Okul Testi</span>
             </button>
 
-            {/* Reset Education Simulation */}
-            <button
-              type="button"
-              disabled={isEducationMutating || !hasEducationImpact}
-              onClick={() => {
-                setEducationPlacementMode(false);
-                educationResetMutation.mutate('all');
-              }}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-45 cursor-pointer',
-                hasEducationImpact
-                  ? 'border-amber-400/60 bg-amber-500/22 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.25)] hover:bg-amber-500/34'
-                  : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
-              )}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Tümünü Sıfırla</span>
-            </button>
+            {hasEducationImpact && (
+              <button
+                type="button"
+                disabled={isEducationMutating}
+                onClick={() => {
+                  setEducationPlacementMode(false);
+                  educationResetMutation.mutate('all');
+                }}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/60 bg-amber-500/22 px-2 py-1.5 text-[11px] font-semibold text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.25)] transition hover:bg-amber-500/34 disabled:opacity-45 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Sıfırla</span>
+              </button>
+            )}
           </div>
         ) : isCrisisMode ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* 4 1-Click Cross-Module Crisis Presets */}
-            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-rose-500/25 bg-slate-950/65 p-0.5">
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+            <div className="flex shrink-0 flex-nowrap items-center gap-0.5 rounded-xl border border-rose-500/25 bg-slate-950/65 p-0.5">
               {cascadePresets.length > 0 ? (
                 cascadePresets.slice(0, 4).map((preset) => {
                   const active = cascadeStatus?.active_preset?.id === preset.id;
@@ -1111,89 +1108,86 @@ export function BottomScenarioBar() {
                       onClick={() => handleRunCrisisPreset(preset)}
                       title={preset.description}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer',
+                        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer',
                         active
                           ? 'bg-rose-500/30 text-rose-50 shadow-[0_0_12px_rgba(244,63,94,0.35)]'
                           : 'text-slate-300 hover:bg-rose-500/18 hover:text-rose-100',
                       )}
                     >
-                      <Flame className="h-3 w-3 text-rose-400" />
+                      <Flame className="h-3 w-3 shrink-0 text-rose-400" />
                       <span>{getPresetShortBarLabel(preset)}</span>
                     </button>
                   );
                 })
               ) : (
-                <span className="px-2 py-1 text-[11px] text-slate-400">
-                  Tatbikatlar yükleniyor...
+                <span className="whitespace-nowrap px-2 py-1 text-[11px] text-slate-400">
+                  Yükleniyor...
                 </span>
               )}
             </div>
 
-            {/* Cascade Arcs Toggle */}
             <button
               type="button"
               onClick={toggleCascadeArcs}
               title="3B çapraz modül zincirleme arklarını göster/gizle"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer',
                 showCascadeArcs
                   ? 'border-rose-400/55 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
                   : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
               )}
             >
-              <Share2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Zincir Arkları</span>
+              <Share2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden 2xl:inline">Arklar</span>
             </button>
 
-            {/* Compare Scenarios Modal Trigger */}
             <button
               type="button"
               onClick={openCompareModal}
               title="Kayıtlı senaryoları yan yana karşılaştır"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-purple-400/55 bg-purple-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-purple-100 transition hover:bg-purple-500/32 cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-purple-400/55 bg-purple-500/20 px-2 py-1.5 text-[11px] font-semibold text-purple-100 transition hover:bg-purple-500/32 cursor-pointer"
             >
-              <GitCompareArrows className="h-3.5 w-3.5 text-purple-300" />
+              <GitCompareArrows className="h-3.5 w-3.5 shrink-0 text-purple-300" />
               <span>Karşılaştır</span>
             </button>
 
-            {/* Reset All 5 Engines */}
-            <button
-              type="button"
-              disabled={isCrisisMutating || !hasCrisisImpact}
-              onClick={() => crisisResetMutation.mutate()}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-45 cursor-pointer',
-                hasCrisisImpact
-                  ? 'border-amber-400/65 bg-amber-500/22 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.28)] hover:bg-amber-500/34'
-                  : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200',
-              )}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Tümünü Sıfırla</span>
-            </button>
+            {hasCrisisImpact && (
+              <button
+                type="button"
+                disabled={isCrisisMutating}
+                onClick={() => crisisResetMutation.mutate()}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/65 bg-amber-500/22 px-2 py-1.5 text-[11px] font-semibold text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.28)] transition hover:bg-amber-500/34 disabled:opacity-45 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Sıfırla</span>
+              </button>
+            )}
           </div>
         ) : (
-          <div className="hidden items-center gap-1.5 md:flex">
+          <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap lg:flex">
             <span
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-400"
-              title="Yakında: Gerçek zamanlı parametre kaydırıcıları"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/70 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-400"
+              title="Modül seçerek canlı simülasyon parametrelerini kontrol edin"
             >
-              <SlidersHorizontal className="h-3 w-3 text-slate-500" />
-              Parametre Ayarı
+              <SlidersHorizontal className="h-3 w-3 shrink-0 text-slate-500" />
+              Parametreler
             </span>
             <span
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-400"
-              title="Yakında: Çoklu altyapı yapay zeka kestirimi"
+              className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/70 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-400 2xl:inline-flex"
+              title="Çoklu altyapı yapay zeka kestirimi için AI Copilot veya Çapraz Kriz modülünü açın"
             >
-              <Sparkles className="h-3 w-3 text-slate-500" />
-              Yapay Zeka Kestirimi
+              <Sparkles className="h-3 w-3 shrink-0 text-slate-500" />
+              YZ Kestirimi
             </span>
           </div>
         )}
 
         {/* Active Scenario Badge */}
         {simState?.scenario_name && (
-          <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-2 py-1 font-mono text-[11px] text-emerald-300">
+          <span
+            title={`Aktif Senaryo: ${simState.scenario_name}`}
+            className="max-w-[130px] shrink-0 truncate whitespace-nowrap rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-2 py-1 font-mono text-[10.5px] text-emerald-300"
+          >
             Aktif: {simState.scenario_name}
           </span>
         )}
@@ -1203,15 +1197,15 @@ export function BottomScenarioBar() {
           type="button"
           onClick={toggleScenariosDrawer}
           className={cn(
-            'flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer',
+            'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer',
             scenariosDrawerOpen
               ? 'border-cyan-400/60 bg-cyan-500/25 text-white shadow-[0_0_16px_rgba(56,189,248,0.3)]'
               : 'border-cyan-500/30 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 hover:text-white',
           )}
         >
-          <FlaskConical className="h-3.5 w-3.5" />
+          <FlaskConical className="h-3.5 w-3.5 shrink-0" />
           <span>Senaryolar</span>
-          <span className="rounded bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+          <span className="rounded bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 tabular-nums">
             {scenarios.length}
           </span>
         </button>

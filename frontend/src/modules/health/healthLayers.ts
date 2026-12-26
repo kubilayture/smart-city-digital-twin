@@ -7,6 +7,7 @@ import {
 } from '@deck.gl/layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import type { Feature, Geometry } from 'geojson';
+import type { ViewportLod } from '../../lib/viewportLod';
 import type {
   ActiveIsochrone,
   DispatchArcDatum,
@@ -23,6 +24,30 @@ import {
 } from './utils';
 
 export const HEALTH_LOOP_LENGTH = 120;
+
+interface HealthDynamicCacheEntry {
+  originArr: ActiveIsochrone[];
+  alertHospitals: HealthFacility[];
+}
+
+const healthDynamicCache = new WeakMap<HealthNetworkResponse, HealthDynamicCacheEntry>();
+
+function getHealthDynamicCached(network: HealthNetworkResponse): HealthDynamicCacheEntry {
+  let entry = healthDynamicCache.get(network);
+  if (!entry) {
+    const activeIso = network.active_isochrone;
+    const originArr =
+      activeIso && isFiniteCoord(activeIso.lng, activeIso.lat) ? [activeIso] : [];
+    const alertHospitals = (network.facilities ?? []).filter(
+      (f) =>
+        isFiniteCoord(f.lng, f.lat) &&
+        (f.status === 'diverting' || f.status === 'critical'),
+    );
+    entry = { originArr, alertHospitals };
+    healthDynamicCache.set(network, entry);
+  }
+  return entry;
+}
 
 function getHospitalColumnHeight(facility: HealthFacility): number {
   const beds = Math.max(20, safeNum(facility.bed_capacity, 100));
@@ -47,6 +72,7 @@ export interface HealthStaticLayerParams {
   selectedFacilityId: string | null;
   showIsochrone: boolean;
   showDiversionArcs: boolean;
+  lod?: ViewportLod;
   callbacks: HealthLayerCallbacks;
 }
 
@@ -59,13 +85,14 @@ export interface HealthStaticLayerBundle {
 
 /**
  * Builds stable GPU layers for Phase 4 Health mode.
- * Rebuilt only when network data, visibility toggles, or selection changes.
+ * Rebuilt only when network data, LOD, visibility toggles, or selection changes.
  */
 export function buildHealthStaticLayers({
   network,
   selectedFacilityId,
   showIsochrone,
   showDiversionArcs,
+  lod = 2,
   callbacks,
 }: HealthStaticLayerParams): HealthStaticLayerBundle {
   const isochroneLayers: Layer[] = [];
@@ -93,7 +120,6 @@ export function buildHealthStaticLayers({
     Array.isArray(activeIso.geojson.features) &&
     activeIso.geojson.features.length > 0
   ) {
-    // Render outermost band (15 min) first so 10 min and 5 min sit cleanly on top
     const sortedFeatures = [...activeIso.geojson.features].sort(
       (a, b) =>
         getIsochroneMinutes(b as Feature<Geometry, Record<string, unknown>>) -
@@ -113,13 +139,16 @@ export function buildHealthStaticLayers({
         stroked: true,
         filled: true,
         extruded: false,
+        lineJointRounded: true,
+        lineCapRounded: true,
+        lineMiterLimit: 2,
         lineWidthMinPixels: 2.2,
         lineWidthMaxPixels: 4.5,
         getFillColor: (f: Feature<Geometry, Record<string, unknown>>) => {
           const mins = getIsochroneMinutes(f);
-          if (mins <= 5) return [16, 185, 129, 78]; // 5 dk vibrant emerald (#10b981)
-          if (mins <= 10) return [6, 182, 212, 54]; // 10 dk luminous cyan (#06b6d4)
-          return [245, 158, 11, 38]; // 15 dk amber-indigo (#f59e0b)
+          if (mins <= 5) return [16, 185, 129, 78];
+          if (mins <= 10) return [6, 182, 212, 54];
+          return [245, 158, 11, 38];
         },
         getLineColor: (f: Feature<Geometry, Record<string, unknown>>) => {
           const mins = getIsochroneMinutes(f);
@@ -189,7 +218,7 @@ export function buildHealthStaticLayers({
     }
   }
 
-  // 2. 3D Hospital Capacity Columns + Base Footprints + Labels
+  // 2. 3D Hospital Capacity Columns + Base Footprints + LOD-aware Labels
   if (hospitals.length > 0) {
     facilityLayers.push(
       new ColumnLayer<HealthFacility>({
@@ -290,47 +319,73 @@ export function buildHealthStaticLayers({
     const nearestIds = new Set(
       (activeIso?.nearest_hospitals ?? []).slice(0, 3).map((nh) => nh.hospital_id),
     );
-    const labeledHospitals = hospitals.filter(
-      (h) =>
-        h.status === 'diverting' ||
-        h.status === 'critical' ||
-        h.id === selectedFacilityId ||
-        nearestIds.has(h.id) ||
-        safeNum(h.bed_capacity, 0) >= 350 ||
-        h.facility_type === 'city_hospital' ||
-        h.facility_type === 'training_hospital',
-    );
+    const isCriticalHospital = (h: HealthFacility) =>
+      h.status === 'diverting' ||
+      h.status === 'critical' ||
+      h.id === selectedFacilityId ||
+      nearestIds.has(h.id);
 
-    overLayers.push(
-      new TextLayer<HealthFacility>({
-        id: 'health-hospitals-labels',
-        data: labeledHospitals,
-        pickable: false,
-        getPosition: (h) => [h.lng, h.lat, getHospitalColumnHeight(h) + 52],
-        getText: (h) => {
-          const pct = Math.round(safeNum(h.er_occupancy_pct, 0));
-          if (h.status === 'diverting') return `[SEVK %${pct}] ${h.name}`;
-          if (h.status === 'critical') return `[KRİTİK %${pct}] ${h.name}`;
-          return `${h.name} (%${pct})`;
-        },
-        getSize: 11,
-        sizeUnits: 'pixels',
-        getPixelOffset: [0, -14],
-        getColor: (h) => {
-          if (h.status === 'diverting') return [254, 202, 202, 255];
-          if (h.status === 'critical') return [254, 215, 170, 255];
-          if (h.id === selectedFacilityId) return [255, 255, 255, 255];
-          if (nearestIds.has(h.id)) return [165, 243, 252, 255];
-          return [209, 250, 229, 238];
-        },
-        outlineColor: [4, 15, 22, 245],
-        outlineWidth: 3.5,
-        fontFamily: 'Inter, sans-serif',
-        fontWeight: 700,
-        billboard: true,
-        characterSet: 'auto',
-      }),
-    );
+    let labeledHospitals: HealthFacility[];
+    if (lod === 0) {
+      labeledHospitals = hospitals.filter(isCriticalHospital).slice(0, 22);
+    } else if (lod === 1) {
+      labeledHospitals = hospitals
+        .filter(
+          (h) =>
+            isCriticalHospital(h) ||
+            safeNum(h.bed_capacity, 0) >= 350 ||
+            h.facility_type === 'city_hospital' ||
+            h.facility_type === 'training_hospital',
+        )
+        .sort((a, b) => {
+          const diff = Number(isCriticalHospital(b)) - Number(isCriticalHospital(a));
+          return diff !== 0
+            ? diff
+            : safeNum(b.bed_capacity, 0) - safeNum(a.bed_capacity, 0);
+        })
+        .slice(0, 50);
+    } else {
+      labeledHospitals = hospitals.filter(
+        (h) =>
+          isCriticalHospital(h) ||
+          safeNum(h.bed_capacity, 0) >= 350 ||
+          h.facility_type === 'city_hospital' ||
+          h.facility_type === 'training_hospital',
+      );
+    }
+
+    if (labeledHospitals.length > 0) {
+      overLayers.push(
+        new TextLayer<HealthFacility>({
+          id: 'health-hospitals-labels',
+          data: labeledHospitals,
+          pickable: false,
+          getPosition: (h) => [h.lng, h.lat, getHospitalColumnHeight(h) + 52],
+          getText: (h) => {
+            const pct = Math.round(safeNum(h.er_occupancy_pct, 0));
+            if (h.status === 'diverting') return `[SEVK %${pct}] ${h.name}`;
+            if (h.status === 'critical') return `[KRİTİK %${pct}] ${h.name}`;
+            return `${h.name} (%${pct})`;
+          },
+          getSize: 11,
+          sizeUnits: 'pixels',
+          getPixelOffset: [0, -14],
+          getColor: (h) => {
+            if (h.status === 'diverting') return [254, 202, 202, 255];
+            if (h.status === 'critical') return [254, 215, 170, 255];
+            if (h.id === selectedFacilityId) return [255, 255, 255, 255];
+            if (nearestIds.has(h.id)) return [165, 243, 252, 255];
+            return [209, 250, 229, 238];
+          },
+          outlineColor: [4, 15, 22, 245],
+          outlineWidth: 3.5,
+          fontFamily: 'Inter, sans-serif',
+          fontWeight: 700,
+          billboard: true,
+          characterSet: 'auto',
+        }),
+      );
+    }
   }
 
   // Secondary ASM & Pharmacies as subtle clickable emerald/teal pins
@@ -371,7 +426,7 @@ export function buildHealthStaticLayers({
     );
   }
 
-  // 3. 3D Ambulance Dispatch Arcs (Origin -> Top 3 Nearest Reachable Hospitals)
+  // 3. 3D Ambulance Dispatch Arcs
   if (
     showIsochrone &&
     activeIso &&
@@ -407,8 +462,8 @@ export function buildHealthStaticLayers({
           greatCircle: false,
           getSourcePosition: (d) => [d.from_lng, d.from_lat, 40],
           getTargetPosition: (d) => [d.to_lng, d.to_lat, 120],
-          getSourceColor: [16, 185, 129, 245], // glowing emerald
-          getTargetColor: [6, 182, 212, 245], // luminous cyan
+          getSourceColor: [16, 185, 129, 245],
+          getTargetColor: [6, 182, 212, 245],
           getWidth: (d) => (d.priority_rank === 1 ? 6 : 4),
           getHeight: (d) => (d.priority_rank === 1 ? 0.52 : 0.4),
           widthMinPixels: 2.5,
@@ -433,7 +488,7 @@ export function buildHealthStaticLayers({
     }
   }
 
-  // 4. 3D Patient Diversion Arcs (Diverting Hospital Crimson -> Receiving Hospital Emerald)
+  // 4. 3D Patient Diversion Arcs
   if (showDiversionArcs && diversionArcs.length > 0) {
     arcLayers.push(
       new ArcLayer<DiversionArc>({
@@ -443,8 +498,8 @@ export function buildHealthStaticLayers({
         greatCircle: false,
         getSourcePosition: (a) => [a.from_lng, a.from_lat, 150],
         getTargetPosition: (a) => [a.to_lng, a.to_lat, 150],
-        getSourceColor: [239, 68, 68, 250], // crimson overflow
-        getTargetColor: [16, 185, 129, 250], // emerald receiving
+        getSourceColor: [239, 68, 68, 250],
+        getTargetColor: [16, 185, 129, 250],
         getWidth: (a) => Math.max(4, Math.min(9.5, 3.5 + safeNum(a.diverted_patients, 10) / 8)),
         getHeight: 0.62,
         widthMinPixels: 3,
@@ -475,6 +530,7 @@ export interface HealthDynamicLayerParams {
   network?: HealthNetworkResponse;
   showIsochrone: boolean;
   pulse: number; // 0..1 sine wave
+  lod?: ViewportLod;
 }
 
 export interface HealthDynamicLayerBundle {
@@ -483,8 +539,8 @@ export interface HealthDynamicLayerBundle {
 }
 
 /**
- * Lightweight 60 FPS animated pulse layers for the 112 incident beacon
- * and diverting / critical hospitals.
+ * Zero-allocation 60 FPS animated pulse layers for the 112 incident beacon
+ * and diverting / critical hospitals using WeakMap cache & GPU shader uniforms.
  */
 export function buildHealthDynamicLayers({
   network,
@@ -494,11 +550,12 @@ export function buildHealthDynamicLayers({
   let originPulseLayer: Layer | null = null;
   let divertingPulseLayer: Layer | null = null;
 
-  const activeIso = network?.active_isochrone;
-  if (showIsochrone && activeIso && isFiniteCoord(activeIso.lng, activeIso.lat)) {
+  const cached = network ? getHealthDynamicCached(network) : null;
+
+  if (showIsochrone && cached && cached.originArr.length > 0) {
     originPulseLayer = new ScatterplotLayer<ActiveIsochrone>({
       id: 'health-isochrone-origin-pulse',
-      data: [activeIso],
+      data: cached.originArr,
       pickable: false,
       stroked: true,
       filled: true,
@@ -506,28 +563,19 @@ export function buildHealthDynamicLayers({
       radiusMinPixels: 14,
       radiusMaxPixels: 56,
       lineWidthMinPixels: 2.5,
+      radiusScale: 0.6 + pulse * 1.45,
+      opacity: 0.28 + (1 - pulse) * 0.72,
       getPosition: (iso) => [iso.lng, iso.lat, 32],
-      getRadius: 72 + pulse * 175,
-      getFillColor: [16, 185, 129, Math.round(92 * (1 - pulse * 0.72))],
-      getLineColor: [52, 211, 153, Math.round(245 * (1 - pulse * 0.55))],
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
-      },
+      getRadius: 120,
+      getFillColor: [16, 185, 129, 92],
+      getLineColor: [52, 211, 153, 245],
     });
   }
 
-  const alertHospitals = (network?.facilities ?? []).filter(
-    (f) =>
-      isFiniteCoord(f.lng, f.lat) &&
-      (f.status === 'diverting' || f.status === 'critical'),
-  );
-
-  if (alertHospitals.length > 0) {
+  if (cached && cached.alertHospitals.length > 0) {
     divertingPulseLayer = new ScatterplotLayer<HealthFacility>({
       id: 'health-diverting-pulse',
-      data: alertHospitals,
+      data: cached.alertHospitals,
       pickable: false,
       stroked: true,
       filled: true,
@@ -535,21 +583,14 @@ export function buildHealthDynamicLayers({
       radiusMinPixels: 14,
       radiusMaxPixels: 58,
       lineWidthMinPixels: 2.4,
+      radiusScale: 0.72 + pulse * 1.15,
+      opacity: 0.28 + (1 - pulse) * 0.72,
       getPosition: (h) => [h.lng, h.lat, 24],
-      getRadius: (h) => (h.status === 'diverting' ? 110 + pulse * 140 : 88 + pulse * 95),
+      getRadius: (h) => (h.status === 'diverting' ? 145 : 112),
       getFillColor: (h) =>
-        h.status === 'diverting'
-          ? [239, 68, 68, Math.round(108 * (1 - pulse * 0.72))]
-          : [249, 115, 22, Math.round(86 * (1 - pulse * 0.72))],
+        h.status === 'diverting' ? [239, 68, 68, 108] : [249, 115, 22, 88],
       getLineColor: (h) =>
-        h.status === 'diverting'
-          ? [252, 165, 165, Math.round(245 * (1 - pulse * 0.52))]
-          : [253, 186, 116, Math.round(235 * (1 - pulse * 0.52))],
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
-      },
+        h.status === 'diverting' ? [252, 165, 165, 245] : [253, 186, 116, 235],
     });
   }
 

@@ -26,9 +26,18 @@ async function requestTrafficJson<T>(path: string, init?: RequestInit): Promise<
 
 export async function fetchTrafficNetwork(
   district: TrafficDistrictFilter = 'all',
+  lod: 0 | 1 | 2 = 2,
+  bbox?: string | null,
 ): Promise<TrafficNetworkResponse> {
+  const params = new URLSearchParams({
+    district,
+    lod: String(lod),
+  });
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
   return requestTrafficJson<TrafficNetworkResponse>(
-    `/traffic/network?district=${encodeURIComponent(district)}`,
+    `/traffic/network?${params.toString()}`,
   );
 }
 

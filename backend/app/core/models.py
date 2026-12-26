@@ -77,6 +77,18 @@ class District(Base):
         Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
         nullable=False,
     )
+    geom_lod0: Mapped[Any | None] = mapped_column(
+        Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
+        nullable=True,
+    )
+    geom_lod1: Mapped[Any | None] = mapped_column(
+        Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
+        nullable=True,
+    )
+    geom_lod2: Mapped[Any | None] = mapped_column(
+        Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
+        nullable=True,
+    )
 
     neighborhoods: Mapped[list["Neighborhood"]] = relationship(
         back_populates="district", cascade="all, delete-orphan"
@@ -104,6 +116,18 @@ class Neighborhood(Base):
     geom: Mapped[Any] = mapped_column(
         Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
         nullable=False,
+    )
+    geom_lod0: Mapped[Any | None] = mapped_column(
+        Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
+        nullable=True,
+    )
+    geom_lod1: Mapped[Any | None] = mapped_column(
+        Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
+        nullable=True,
+    )
+    geom_lod2: Mapped[Any | None] = mapped_column(
+        Geometry(geometry_type="GEOMETRY", srid=4326, spatial_index=True),
+        nullable=True,
     )
 
     district: Mapped["District"] = relationship(back_populates="neighborhoods")

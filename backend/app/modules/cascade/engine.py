@@ -18,6 +18,7 @@ from typing import Any
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.city_pool import CityEnginePool
 from app.core.redis_ws import get_redis
+from app.core.state_cache import StateCacheMixin
 from app.modules.education.engine import education_engine, education_engines
 from app.modules.energy.engine import energy_engine, energy_engines
 from app.modules.health.engine import health_engine, health_engines
@@ -37,22 +38,72 @@ DOMAIN_LABELS: dict[str, str] = {
 }
 
 DISTRICT_DISPLAY_NAMES: dict[str, str] = {
-    "istanbul": "İstanbul (3 Pilot İlçe)",
+    "istanbul": "İstanbul Geneli (39 İlçe)",
     "all": "İstanbul Geneli",
-    "kadikoy": "Kadıköy",
+    "adalar": "Adalar",
+    "arnavutkoy": "Arnavutköy",
+    "atasehir": "Ataşehir",
+    "avcilar": "Avcılar",
+    "bagcilar": "Bağcılar",
+    "bahcelievler": "Bahçelievler",
+    "bakirkoy": "Bakırköy",
+    "basaksehir": "Başakşehir",
+    "bayrampasa": "Bayrampaşa",
     "besiktas": "Beşiktaş",
+    "beykoz": "Beykoz",
+    "beylikduzu": "Beylikdüzü",
+    "beyoglu": "Beyoğlu",
+    "buyukcekmece": "Büyükçekmece",
+    "catalca": "Çatalca",
+    "cekmekoy": "Çekmeköy",
+    "esenler": "Esenler",
+    "esenyurt": "Esenyurt",
+    "eyupsultan": "Eyüpsultan",
     "fatih": "Fatih",
+    "gaziosmanpasa": "Gaziosmanpaşa",
+    "gungoren": "Güngören",
+    "kadikoy": "Kadıköy",
+    "kagithane": "Kağıthane",
+    "kartal": "Kartal",
+    "kucukcekmece": "Küçükçekmece",
+    "maltepe": "Maltepe",
+    "pendik": "Pendik",
+    "sancaktepe": "Sancaktepe",
+    "sariyer": "Sarıyer",
+    "sile": "Şile",
+    "silivri": "Silivri",
+    "sisli": "Şişli",
+    "sultanbeyli": "Sultanbeyli",
+    "sultangazi": "Sultangazi",
+    "tuzla": "Tuzla",
+    "umraniye": "Ümraniye",
+    "uskudar": "Üsküdar",
+    "zeytinburnu": "Zeytinburnu",
 }
 
 DISTRICT_FALLBACK_COORDS: dict[str, tuple[float, float]] = {
     "kadikoy": (29.0450, 40.9860),
     "besiktas": (29.0105, 41.0525),
     "fatih": (28.9445, 41.0140),
+    "bakirkoy": (28.8721, 40.9805),
+    "avcilar": (28.7214, 40.9896),
+    "basaksehir": (28.8020, 41.0938),
+    "bagcilar": (28.8567, 41.0390),
+    "esenyurt": (28.6765, 41.0345),
+    "kartal": (29.1930, 40.9080),
+    "umraniye": (29.1180, 41.0280),
+    "uskudar": (29.0460, 41.0290),
+    "sisli": (28.9865, 41.0600),
+    "kucukcekmece": (28.7820, 41.0180),
+    "pendik": (29.2650, 40.9150),
+    "maltepe": (29.1460, 40.9410),
+    "atasehir": (29.1255, 40.9850),
     "istanbul": (28.9950, 41.0150),
+    "all": (28.9950, 41.0150),
 }
 
 # ---------------------------------------------------------------------------
-# 4 Pre-Built Multi-Domain Istanbul Crisis Presets
+# 6 Pre-Built Multi-Domain Istanbul Crisis Presets (4 Pilot + 2 Full-Istanbul)
 # ---------------------------------------------------------------------------
 CASCADE_PRESETS: list[dict[str, Any]] = [
     {
@@ -132,6 +183,48 @@ CASCADE_PRESETS: list[dict[str, Any]] = [
             "zoom": 11.7,
             "pitch": 46.0,
             "bearing": 0.0,
+        },
+        "domains_involved": ["energy", "water", "traffic", "health", "education"],
+    },
+    {
+        "id": "marmara_72_full_istanbul_drill",
+        "name": "Marmara 7.2 Tüm İstanbul Afet Tatbikatı",
+        "short_title": "Marmara 7.2 Tüm İstanbul Tatbikatı",
+        "description": (
+            "Bakırköy, Avcılar, Fatih, Kadıköy, Kartal, Ümraniye ve Beşiktaş'ta eşzamanlı "
+            "ana isale vana kapanmaları & boru patlakları, D-100 / TEM / ana arterlerde 1.45x "
+            "tahliye trafiği kapanması, çoklu 154 kV trafo merkezi arızası, 7 büyük hastane "
+            "acil servis taşması ve tüm İstanbul acil okul tahliye servisleri."
+        ),
+        "severity": "critical",
+        "district_focus": "istanbul",
+        "camera": {
+            "lng": 28.9850,
+            "lat": 41.0150,
+            "zoom": 10.6,
+            "pitch": 44.0,
+            "bearing": -8.0,
+        },
+        "domains_involved": ["energy", "water", "traffic", "health", "education"],
+    },
+    {
+        "id": "ikitelli_europe_backbone_cascade",
+        "name": "İkitelli 154 kV & Avrupa Omurga Krizi",
+        "short_title": "İkitelli 154 kV & Avrupa Omurgası",
+        "description": (
+            "1.38x sanayi ve konut pik yükü altında İkitelli 154 kV TM arızası, "
+            "Başakşehir, Bağcılar ve Esenyurt su isale basıncı düşüşü, Basın Ekspres Yolu "
+            "ve TEM Avrupa omurgası kapanması, Çam ve Sakura Şehir Hastanesi acil taşması "
+            "ve okul çıkış servis koridoru sıkışması."
+        ),
+        "severity": "critical",
+        "district_focus": "basaksehir",
+        "camera": {
+            "lng": 28.7850,
+            "lat": 41.0620,
+            "zoom": 11.8,
+            "pitch": 48.0,
+            "bearing": -10.0,
         },
         "domains_involved": ["energy", "water", "traffic", "health", "education"],
     },
@@ -221,23 +314,31 @@ def _format_tr_int(val: int | float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Dynamic Entity Lookup Helpers across the 5 Live Engines
+# Dynamic Entity Lookup Helpers across the 5 Live Engines (city-isolated)
 # ---------------------------------------------------------------------------
 def _find_energy_node(
     name_hints: list[str],
     district_slug: str | None = None,
     node_type: str = "main_substation",
+    engine: Any | None = None,
 ) -> str | None:
-    if not energy_engine.is_initialized or energy_engine.graph.number_of_nodes() == 0:
+    eng = engine if engine is not None else energy_engine
+    if not eng.is_initialized or eng.graph.number_of_nodes() == 0:
         return None
     norm_hints = [_norm_tr(h) for h in name_hints]
     candidates: list[tuple[str, dict[str, Any]]] = []
-    for nid, data in energy_engine.graph.nodes(data=True):
+    for nid, data in eng.graph.nodes(data=True):
         if district_slug and data.get("district_slug") != district_slug:
             continue
         if node_type and data.get("node_type") != node_type:
             continue
         candidates.append((nid, data))
+
+    # Fallback to transformers in the same district if no main_substation exists there
+    if not candidates and district_slug and node_type == "main_substation":
+        for nid, data in eng.graph.nodes(data=True):
+            if data.get("district_slug") == district_slug and data.get("node_type") == "transformer":
+                candidates.append((nid, data))
 
     for hint in norm_hints:
         for nid, data in candidates:
@@ -254,15 +355,17 @@ def _find_water_valve(
     name_hints: list[str],
     district_slug: str | None = None,
     prefer_main: bool = True,
+    engine: Any | None = None,
 ) -> str | None:
-    if not water_engine.is_initialized or water_engine.graph.number_of_nodes() == 0:
+    eng = engine if engine is not None else water_engine
+    if not eng.is_initialized or eng.graph.number_of_nodes() == 0:
         return None
     norm_hints = [_norm_tr(h) for h in name_hints]
     candidates: list[tuple[str, dict[str, Any]]] = []
-    for nid in water_engine.valve_open_ratios:
-        if nid not in water_engine.graph:
+    for nid in eng.valve_open_ratios:
+        if nid not in eng.graph:
             continue
-        data = water_engine.graph.nodes[nid]
+        data = eng.graph.nodes[nid]
         if district_slug and data.get("district_slug") != district_slug:
             continue
         candidates.append((nid, data))
@@ -292,12 +395,14 @@ def _find_water_edge(
     name_hints: list[str],
     district_slug: str | None = None,
     prefer_edge_types: tuple[str, ...] = ("transmission", "distribution"),
+    engine: Any | None = None,
 ) -> str | None:
-    if not water_engine.is_initialized or water_engine.graph.number_of_edges() == 0:
+    eng = engine if engine is not None else water_engine
+    if not eng.is_initialized or eng.graph.number_of_edges() == 0:
         return None
     norm_hints = [_norm_tr(h) for h in name_hints]
     candidates: list[tuple[str, dict[str, Any]]] = []
-    for _, _, e_data in water_engine.graph.edges(data=True):
+    for _, _, e_data in eng.graph.edges(data=True):
         if district_slug and e_data.get("district_slug") != district_slug:
             continue
         if e_data.get("is_backup"):
@@ -322,12 +427,14 @@ def _find_water_edge(
 def _find_traffic_edge(
     name_hints: list[str],
     district_slug: str | None = None,
+    engine: Any | None = None,
 ) -> str | None:
-    if not traffic_engine.is_initialized or traffic_engine.graph.number_of_edges() == 0:
+    eng = engine if engine is not None else traffic_engine
+    if not eng.is_initialized or eng.graph.number_of_edges() == 0:
         return None
     norm_hints = [_norm_tr(h) for h in name_hints]
     candidates: list[tuple[str, dict[str, Any]]] = []
-    for _, _, e_data in traffic_engine.graph.edges(data=True):
+    for _, _, e_data in eng.graph.edges(data=True):
         if district_slug and e_data.get("district_slug") != district_slug:
             continue
         candidates.append((str(e_data["id"]), e_data))
@@ -346,12 +453,14 @@ def _find_traffic_edge(
 def _find_health_facility(
     name_hints: list[str],
     district_slug: str | None = None,
+    engine: Any | None = None,
 ) -> str | None:
-    if not health_engine.is_initialized or not health_engine.facilities:
+    eng = engine if engine is not None else health_engine
+    if not eng.is_initialized or not eng.facilities:
         return None
     norm_hints = [_norm_tr(h) for h in name_hints]
     candidates: list[tuple[str, dict[str, Any]]] = []
-    for fid, fac in health_engine.facilities.items():
+    for fid, fac in eng.facilities.items():
         if district_slug and fac.get("district_slug") != district_slug:
             continue
         if fac.get("facility_type") == "asm":
@@ -373,7 +482,7 @@ def _find_health_facility(
 # ---------------------------------------------------------------------------
 # Cascade Simulation Engine
 # ---------------------------------------------------------------------------
-class CascadeSimulationEngine:
+class CascadeSimulationEngine(StateCacheMixin):
     """Unified Cross-Module Crisis Cascade Orchestrator & Aggregator (per-city isolated)."""
 
     def __init__(self, city_slug: str = DEFAULT_CITY_SLUG) -> None:
@@ -381,6 +490,9 @@ class CascadeSimulationEngine:
         self.redis_state_key: str = f"twin:sim:{city_slug}:cascade:state"
         self.active_preset_id: str | None = None
         self.last_domain_summaries: dict[str, dict[str, Any]] = {}
+        self._state_version: int = 0
+        self._cached_dep_key: tuple[int, ...] | None = None
+        self._cached_full_state: dict[str, Any] | None = None
 
     @property
     def _water(self):
@@ -402,6 +514,67 @@ class CascadeSimulationEngine:
     def _education(self):
         return education_engines.get(self.city_slug)
 
+    def _find_energy_node(
+        self,
+        name_hints: list[str],
+        district_slug: str | None = None,
+        node_type: str = "main_substation",
+    ) -> str | None:
+        return _find_energy_node(
+            name_hints,
+            district_slug=district_slug,
+            node_type=node_type,
+            engine=self._energy,
+        )
+
+    def _find_water_valve(
+        self,
+        name_hints: list[str],
+        district_slug: str | None = None,
+        prefer_main: bool = True,
+    ) -> str | None:
+        return _find_water_valve(
+            name_hints,
+            district_slug=district_slug,
+            prefer_main=prefer_main,
+            engine=self._water,
+        )
+
+    def _find_water_edge(
+        self,
+        name_hints: list[str],
+        district_slug: str | None = None,
+        prefer_edge_types: tuple[str, ...] = ("transmission", "distribution"),
+    ) -> str | None:
+        return _find_water_edge(
+            name_hints,
+            district_slug=district_slug,
+            prefer_edge_types=prefer_edge_types,
+            engine=self._water,
+        )
+
+    def _find_traffic_edge(
+        self,
+        name_hints: list[str],
+        district_slug: str | None = None,
+    ) -> str | None:
+        return _find_traffic_edge(
+            name_hints,
+            district_slug=district_slug,
+            engine=self._traffic,
+        )
+
+    def _find_health_facility(
+        self,
+        name_hints: list[str],
+        district_slug: str | None = None,
+    ) -> str | None:
+        return _find_health_facility(
+            name_hints,
+            district_slug=district_slug,
+            engine=self._health,
+        )
+
     def _city_presets(self) -> list[dict[str, Any]]:
         pack = city_registry.get(self.city_slug)
         if pack.cascade_presets:
@@ -421,6 +594,7 @@ class CascadeSimulationEngine:
                 saved = json.loads(raw)
                 pid = saved.get("active_preset_id")
                 self.active_preset_id = pid if pid in self.presets_by_id() else None
+                self.bump_state_version()
         except Exception as exc:
             logger.debug("Could not read cascade state from Redis: %s", exc)
 
@@ -456,6 +630,7 @@ class CascadeSimulationEngine:
             self._education.reset_state("all")
 
         self.active_preset_id = None
+        self.bump_state_version()
         return {
             "cleared_water_valves": cleared_water_valves,
             "cleared_water_bursts": cleared_water_bursts,
@@ -573,56 +748,57 @@ class CascadeSimulationEngine:
         if self.city_slug != DEFAULT_CITY_SLUG or preset_id not in PRESETS_BY_ID:
             self._apply_generic_city_preset(preset, applied)
             self.active_preset_id = preset_id
+            self.bump_state_version()
             return applied
 
         if preset_id == "besiktas_substation_cascade":
             # 1. Energy: 1.20x peak load, auto transfer OFF, fault Beşiktaş-Yıldız 154kV TM
-            if energy_engine.is_initialized:
-                energy_engine.set_peak_load(1.20, auto_load_transfer=False)
-                sub_id = _find_energy_node(
+            if self._energy.is_initialized:
+                self._energy.set_peak_load(1.20, auto_load_transfer=False)
+                sub_id = self._find_energy_node(
                     ["Beşiktaş-Yıldız 154kV TM", "Beşiktaş-Yıldız", "Yıldız"],
                     district_slug="besiktas",
                     node_type="main_substation",
                 )
                 if sub_id:
-                    energy_engine.set_node_fault(sub_id, True)
+                    self._energy.set_node_fault(sub_id, True)
                     applied["energy_faulted_nodes"].append(sub_id)
 
             # 2. Water: Throttle Beşiktaş primary main valve (0.15) simulating pump power loss
-            if water_engine.is_initialized:
-                valve_id = _find_water_valve(
+            if self._water.is_initialized:
+                valve_id = self._find_water_valve(
                     ["Barbaros Bulvarı Ana Vana", "Barbaros", "Büyükdere"],
                     district_slug="besiktas",
                     prefer_main=True,
                 )
                 if valve_id:
-                    ratio = water_engine.set_valve_open_ratio(valve_id, 0.15)
+                    ratio = self._water.set_valve_open_ratio(valve_id, 0.15)
                     applied["water_valves"].append((valve_id, ratio))
 
             # 3. Traffic: Signal outage gridlock closure on Barbaros Bulvarı (Alt) + 1.18x demand
-            if traffic_engine.is_initialized:
-                traffic_engine.set_demand_multiplier(1.18)
-                road_id = _find_traffic_edge(
+            if self._traffic.is_initialized:
+                self._traffic.set_demand_multiplier(1.18)
+                road_id = self._find_traffic_edge(
                     ["Barbaros Bulvarı (Alt)", "Barbaros Bulvarı"],
                     district_slug="besiktas",
                 )
                 if road_id:
-                    inc = traffic_engine.set_incident(road_id, "closure", 0.0)
+                    inc = self._traffic.set_incident(road_id, "closure", 0.0)
                     if inc:
                         applied["traffic_incidents"].append(
                             (road_id, inc["incident_type"], inc["capacity_factor"])
                         )
 
             # 4. Health: +45 surge at Beşiktaş Sait Çiftçi Devlet Hastanesi + Beşiktaş Meydan 112 isochrone
-            if health_engine.is_initialized:
-                hosp_id = _find_health_facility(
+            if self._health.is_initialized:
+                hosp_id = self._find_health_facility(
                     ["Beşiktaş Sait Çiftçi", "Sait Çiftçi"],
                     district_slug="besiktas",
                 )
                 if hosp_id:
-                    added = health_engine.set_surge(hosp_id, 45)
+                    added = self._health.set_surge(hosp_id, 45)
                     applied["health_surges"].append((hosp_id, added))
-                iso = health_engine.set_isochrone_origin(
+                iso = self._health.set_isochrone_origin(
                     lng=29.007,
                     lat=41.043,
                     origin_name="Beşiktaş Meydanı 112 Olay Noktası",
@@ -631,22 +807,22 @@ class CascadeSimulationEngine:
                 applied["health_isochrone"] = iso
 
             # 5. Education: Morning dropoff school shuttle surge
-            if education_engine.is_initialized:
-                applied["education_rush_mode"] = education_engine.set_rush_hour("morning_dropoff")
+            if self._education.is_initialized:
+                applied["education_rush_mode"] = self._education.set_rush_hour("morning_dropoff")
 
         elif preset_id == "kadikoy_water_artery_crisis":
             # 1. Water: Close Söğütlüçeşme Ana İsale Vanası (Ø1000) + burst Kadıköy transmission/Bağdat pipe
-            if water_engine.is_initialized:
-                valve_id = _find_water_valve(
+            if self._water.is_initialized:
+                valve_id = self._find_water_valve(
                     ["Söğütlüçeşme Ana İsale Vanası", "Söğütlüçeşme"],
                     district_slug="kadikoy",
                     prefer_main=True,
                 )
                 if valve_id:
-                    ratio = water_engine.set_valve_open_ratio(valve_id, 0.0)
+                    ratio = self._water.set_valve_open_ratio(valve_id, 0.0)
                     applied["water_valves"].append((valve_id, ratio))
 
-                burst_id = _find_water_edge(
+                burst_id = self._find_water_edge(
                     [
                         "Göztepe–Suadiye Doğu İsale",
                         "Suadiye İstasyon Dağıtım",
@@ -657,32 +833,32 @@ class CascadeSimulationEngine:
                     prefer_edge_types=("transmission", "distribution"),
                 )
                 if burst_id:
-                    water_engine.set_burst_edge(burst_id, True)
+                    self._water.set_burst_edge(burst_id, True)
                     applied["water_burst_edges"].append(burst_id)
 
             # 2. Traffic: Closure on Bağdat Caddesi (Kızıltoprak-Göztepe) (flooding/collapse)
-            if traffic_engine.is_initialized:
-                road_id = _find_traffic_edge(
+            if self._traffic.is_initialized:
+                road_id = self._find_traffic_edge(
                     ["Bağdat Caddesi (Kızıltoprak-Göztepe)", "Bağdat Caddesi"],
                     district_slug="kadikoy",
                 )
                 if road_id:
-                    inc = traffic_engine.set_incident(road_id, "closure", 0.0)
+                    inc = self._traffic.set_incident(road_id, "closure", 0.0)
                     if inc:
                         applied["traffic_incidents"].append(
                             (road_id, inc["incident_type"], inc["capacity_factor"])
                         )
 
             # 3. Health: +55 surge at Göztepe Şehir Hastanesi + Kadıköy Rıhtım 112 isochrone
-            if health_engine.is_initialized:
-                hosp_id = _find_health_facility(
+            if self._health.is_initialized:
+                hosp_id = self._find_health_facility(
                     ["Göztepe Prof. Dr. Süleyman Yalçın", "Göztepe Şehir"],
                     district_slug="kadikoy",
                 )
                 if hosp_id:
-                    added = health_engine.set_surge(hosp_id, 55)
+                    added = self._health.set_surge(hosp_id, 55)
                     applied["health_surges"].append((hosp_id, added))
-                iso = health_engine.set_isochrone_origin(
+                iso = self._health.set_isochrone_origin(
                     lng=29.023,
                     lat=40.991,
                     origin_name="Kadıköy Rıhtım 112 Olay Noktası",
@@ -691,32 +867,32 @@ class CascadeSimulationEngine:
                 applied["health_isochrone"] = iso
 
             # 4. Education: Afternoon pickup shuttle load
-            if education_engine.is_initialized:
-                applied["education_rush_mode"] = education_engine.set_rush_hour("afternoon_pickup")
+            if self._education.is_initialized:
+                applied["education_rush_mode"] = self._education.set_rush_hour("afternoon_pickup")
 
         elif preset_id == "fatih_heatwave_grid_surge":
             # 1. Energy: 1.45x heatwave load, auto_load_transfer=True, fault Vatan-Topkapı 154kV TM
-            if energy_engine.is_initialized:
-                energy_engine.set_peak_load(1.45, auto_load_transfer=True)
-                sub_id = _find_energy_node(
+            if self._energy.is_initialized:
+                self._energy.set_peak_load(1.45, auto_load_transfer=True)
+                sub_id = self._find_energy_node(
                     ["Vatan-Topkapı 154kV TM", "Vatan-Topkapı", "Vatan"],
                     district_slug="fatih",
                     node_type="main_substation",
                 )
                 if sub_id:
-                    energy_engine.set_node_fault(sub_id, True)
+                    self._energy.set_node_fault(sub_id, True)
                     applied["energy_faulted_nodes"].append(sub_id)
 
             # 2. Health: +80 surge at İstanbul Tıp Fakültesi (Çapa) + Fatih Aksaray 112 isochrone
-            if health_engine.is_initialized:
-                hosp_id = _find_health_facility(
+            if self._health.is_initialized:
+                hosp_id = self._find_health_facility(
                     ["İstanbul Tıp Fakültesi (Çapa)", "Çapa", "İstanbul Tıp"],
                     district_slug="fatih",
                 )
                 if hosp_id:
-                    added = health_engine.set_surge(hosp_id, 80)
+                    added = self._health.set_surge(hosp_id, 80)
                     applied["health_surges"].append((hosp_id, added))
-                iso = health_engine.set_isochrone_origin(
+                iso = self._health.set_isochrone_origin(
                     lng=28.951,
                     lat=41.006,
                     origin_name="Fatih Aksaray 112 Olay Noktası",
@@ -725,82 +901,82 @@ class CascadeSimulationEngine:
                 applied["health_isochrone"] = iso
 
             # 3. Traffic: Accident on Vatan Caddesi (Adnan Menderes Blv.) + 1.25x demand
-            if traffic_engine.is_initialized:
-                traffic_engine.set_demand_multiplier(1.25)
-                road_id = _find_traffic_edge(
+            if self._traffic.is_initialized:
+                self._traffic.set_demand_multiplier(1.25)
+                road_id = self._find_traffic_edge(
                     ["Vatan Caddesi (Adnan Menderes Blv.)", "Vatan Caddesi"],
                     district_slug="fatih",
                 )
                 if road_id:
-                    inc = traffic_engine.set_incident(road_id, "accident", 0.35)
+                    inc = self._traffic.set_incident(road_id, "accident", 0.35)
                     if inc:
                         applied["traffic_incidents"].append(
                             (road_id, inc["incident_type"], inc["capacity_factor"])
                         )
 
             # 4. Water: Throttle Fatih primary main valve (0.30)
-            if water_engine.is_initialized:
-                valve_id = _find_water_valve(
+            if self._water.is_initialized:
+                valve_id = self._find_water_valve(
                     ["Vatan Caddesi Ana Vana", "Millet Caddesi Ana Vana", "Vatan"],
                     district_slug="fatih",
                     prefer_main=True,
                 )
                 if valve_id:
-                    ratio = water_engine.set_valve_open_ratio(valve_id, 0.30)
+                    ratio = self._water.set_valve_open_ratio(valve_id, 0.30)
                     applied["water_valves"].append((valve_id, ratio))
 
         elif preset_id == "istanbul_earthquake_drill":
             # 1. Water: Close 1 main valve in Kadıköy + 1 in Fatih + 1 in Beşiktaş
-            if water_engine.is_initialized:
+            if self._water.is_initialized:
                 for hints, d_slug in (
                     (["Söğütlüçeşme Ana İsale Vanası", "Söğütlüçeşme"], "kadikoy"),
                     (["Vatan Caddesi Ana Vana", "Vatan"], "fatih"),
                     (["Barbaros Bulvarı Ana Vana", "Barbaros"], "besiktas"),
                 ):
-                    vid = _find_water_valve(hints, district_slug=d_slug, prefer_main=True)
+                    vid = self._find_water_valve(hints, district_slug=d_slug, prefer_main=True)
                     if vid:
-                        ratio = water_engine.set_valve_open_ratio(vid, 0.0)
+                        ratio = self._water.set_valve_open_ratio(vid, 0.0)
                         applied["water_valves"].append((vid, ratio))
 
             # 2. Traffic: Closure on Bağdat Cad., Barbaros Blv. (Alt), Vatan Cad. + 1.35x demand
-            if traffic_engine.is_initialized:
-                traffic_engine.set_demand_multiplier(1.35)
+            if self._traffic.is_initialized:
+                self._traffic.set_demand_multiplier(1.35)
                 for hints, d_slug in (
                     (["Bağdat Caddesi (Kızıltoprak-Göztepe)", "Bağdat Caddesi"], "kadikoy"),
                     (["Barbaros Bulvarı (Alt)", "Barbaros Bulvarı"], "besiktas"),
                     (["Vatan Caddesi (Adnan Menderes Blv.)", "Vatan Caddesi"], "fatih"),
                 ):
-                    rid = _find_traffic_edge(hints, district_slug=d_slug)
+                    rid = self._find_traffic_edge(hints, district_slug=d_slug)
                     if rid:
-                        inc = traffic_engine.set_incident(rid, "closure", 0.0)
+                        inc = self._traffic.set_incident(rid, "closure", 0.0)
                         if inc:
                             applied["traffic_incidents"].append(
                                 (rid, inc["incident_type"], inc["capacity_factor"])
                             )
 
             # 3. Energy: auto_load_transfer=False, fault Beşiktaş-Yıldız 154kV TM & Vatan-Topkapı 154kV TM
-            if energy_engine.is_initialized:
-                energy_engine.set_peak_load(1.0, auto_load_transfer=False)
+            if self._energy.is_initialized:
+                self._energy.set_peak_load(1.0, auto_load_transfer=False)
                 for hints, d_slug in (
                     (["Beşiktaş-Yıldız 154kV TM", "Beşiktaş-Yıldız"], "besiktas"),
                     (["Vatan-Topkapı 154kV TM", "Vatan-Topkapı"], "fatih"),
                 ):
-                    sid = _find_energy_node(hints, district_slug=d_slug, node_type="main_substation")
+                    sid = self._find_energy_node(hints, district_slug=d_slug, node_type="main_substation")
                     if sid:
-                        energy_engine.set_node_fault(sid, True)
+                        self._energy.set_node_fault(sid, True)
                         applied["energy_faulted_nodes"].append(sid)
 
             # 4. Health: +75 surge at Çapa Tıp & +65 at Göztepe Şehir + Fatih Aksaray 112 isochrone
-            if health_engine.is_initialized:
+            if self._health.is_initialized:
                 for hints, d_slug, surge_n in (
                     (["İstanbul Tıp Fakültesi (Çapa)", "Çapa"], "fatih", 75),
                     (["Göztepe Prof. Dr. Süleyman Yalçın", "Göztepe Şehir"], "kadikoy", 65),
                 ):
-                    hid = _find_health_facility(hints, district_slug=d_slug)
+                    hid = self._find_health_facility(hints, district_slug=d_slug)
                     if hid:
-                        added = health_engine.set_surge(hid, surge_n)
+                        added = self._health.set_surge(hid, surge_n)
                         applied["health_surges"].append((hid, added))
-                iso = health_engine.set_isochrone_origin(
+                iso = self._health.set_isochrone_origin(
                     lng=28.951,
                     lat=41.006,
                     origin_name="Fatih Aksaray 112 Deprem Koordinasyon",
@@ -809,10 +985,159 @@ class CascadeSimulationEngine:
                 applied["health_isochrone"] = iso
 
             # 5. Education: Morning dropoff emergency evacuation shuttle load
-            if education_engine.is_initialized:
-                applied["education_rush_mode"] = education_engine.set_rush_hour("morning_dropoff")
+            if self._education.is_initialized:
+                applied["education_rush_mode"] = self._education.set_rush_hour("morning_dropoff")
+
+        elif preset_id == "marmara_72_full_istanbul_drill":
+            # Full-Istanbul 7-District Simultaneous Disaster Drill:
+            # Bakırköy, Avcılar, Fatih, Kadıköy, Kartal, Ümraniye, Beşiktaş
+            if self._water.is_initialized:
+                for hints, d_slug, open_ratio in (
+                    (["Bakırköy", "İncirli", "Ana"], "bakirkoy", 0.0),
+                    (["Avcılar", "Firuzköy", "Ana"], "avcilar", 0.0),
+                    (["Vatan Caddesi Ana Vana", "Vatan"], "fatih", 0.0),
+                    (["Söğütlüçeşme Ana İsale Vanası", "Söğütlüçeşme"], "kadikoy", 0.0),
+                    (["Kartal", "Cevizli", "Ana"], "kartal", 0.15),
+                    (["Ümraniye", "Alemdağ", "Ana"], "umraniye", 0.20),
+                    (["Barbaros Bulvarı Ana Vana", "Barbaros"], "besiktas", 0.15),
+                ):
+                    vid = self._find_water_valve(hints, district_slug=d_slug, prefer_main=True)
+                    if vid:
+                        ratio = self._water.set_valve_open_ratio(vid, open_ratio)
+                        applied["water_valves"].append((vid, ratio))
+
+                for hints, d_slug in (
+                    (["Bakırköy", "Sahil", "İncirli"], "bakirkoy"),
+                    (["Avcılar", "D-100", "Ambarlı"], "avcilar"),
+                ):
+                    bid = self._find_water_edge(hints, district_slug=d_slug)
+                    if bid:
+                        self._water.set_burst_edge(bid, True)
+                        applied["water_burst_edges"].append(bid)
+
+            if self._traffic.is_initialized:
+                self._traffic.set_demand_multiplier(1.45)
+                for hints, d_slug, inc_type, cf in (
+                    (["D-100", "Rauf Orbay", "İncirli"], "bakirkoy", "closure", 0.0),
+                    (["D-100", "Firuzköy", "Avcılar"], "avcilar", "closure", 0.0),
+                    (["Vatan Caddesi", "Kennedy"], "fatih", "closure", 0.0),
+                    (["Bağdat Caddesi", "D-100"], "kadikoy", "closure", 0.0),
+                    (["D-100", "Turgut Özal", "Kartal"], "kartal", "roadwork", 0.15),
+                    (["TEM", "Şile Otoyolu", "Alemdağ"], "umraniye", "accident", 0.35),
+                    (["Barbaros Bulvarı", "15 Temmuz"], "besiktas", "closure", 0.0),
+                ):
+                    rid = self._find_traffic_edge(hints, district_slug=d_slug)
+                    if rid:
+                        inc = self._traffic.set_incident(rid, inc_type, cf)
+                        if inc:
+                            applied["traffic_incidents"].append(
+                                (rid, inc["incident_type"], inc["capacity_factor"])
+                            )
+
+            if self._energy.is_initialized:
+                self._energy.set_peak_load(1.15, auto_load_transfer=False)
+                for hints, d_slug in (
+                    (["Bakırköy", "Ataköy", "154kV"], "bakirkoy"),
+                    (["Avcılar", "Ambarlı", "154kV"], "avcilar"),
+                    (["Vatan-Topkapı 154kV TM", "Vatan"], "fatih"),
+                    (["Kartal", "Soğanlık", "154kV"], "kartal"),
+                    (["Ümraniye", "Dudullu", "154kV"], "umraniye"),
+                ):
+                    sid = self._find_energy_node(hints, district_slug=d_slug, node_type="main_substation")
+                    if sid:
+                        self._energy.set_node_fault(sid, True)
+                        applied["energy_faulted_nodes"].append(sid)
+
+            if self._health.is_initialized:
+                for hints, d_slug, surge_n in (
+                    (["Dr. Sadi Konuk", "Bakırköy"], "bakirkoy", 85),
+                    (["Murat Kölük", "Avcılar"], "avcilar", 50),
+                    (["İstanbul Tıp Fakültesi (Çapa)", "Çapa"], "fatih", 90),
+                    (["Göztepe Prof. Dr. Süleyman Yalçın", "Göztepe"], "kadikoy", 75),
+                    (["Lütfi Kırdar", "Kartal"], "kartal", 80),
+                    (["Ümraniye EAH", "Ümraniye"], "umraniye", 65),
+                    (["Sait Çiftçi", "Beşiktaş"], "besiktas", 45),
+                ):
+                    hid = self._find_health_facility(hints, district_slug=d_slug)
+                    if hid:
+                        added = self._health.set_surge(hid, surge_n)
+                        applied["health_surges"].append((hid, added))
+                iso = self._health.set_isochrone_origin(
+                    lng=28.8735,
+                    lat=40.9805,
+                    origin_name="Bakırköy – Marmara 7.2 AFAD 112 Merkezi",
+                    district_slug="bakirkoy",
+                )
+                applied["health_isochrone"] = iso
+
+            if self._education.is_initialized:
+                applied["education_rush_mode"] = self._education.set_rush_hour("morning_dropoff")
+
+        elif preset_id == "ikitelli_europe_backbone_cascade":
+            # İkitelli 154 kV & European Backbone Crisis (Başakşehir / Bağcılar / Esenyurt)
+            if self._energy.is_initialized:
+                self._energy.set_peak_load(1.38, auto_load_transfer=False)
+                for hints, d_slug in (
+                    (["İkitelli", "Başakşehir", "OSB", "154kV"], "basaksehir"),
+                    (["Bağcılar", "Mahmutbey", "154kV"], "bagcilar"),
+                ):
+                    sid = self._find_energy_node(hints, district_slug=d_slug, node_type="main_substation")
+                    if sid:
+                        self._energy.set_node_fault(sid, True)
+                        applied["energy_faulted_nodes"].append(sid)
+
+            if self._water.is_initialized:
+                for hints, d_slug, open_ratio in (
+                    (["İkitelli", "Başakşehir", "Ana"], "basaksehir", 0.0),
+                    (["Bağcılar", "Mahmutbey", "Ana"], "bagcilar", 0.20),
+                    (["Esenyurt", "Kıraç", "Ana"], "esenyurt", 0.25),
+                ):
+                    vid = self._find_water_valve(hints, district_slug=d_slug, prefer_main=True)
+                    if vid:
+                        ratio = self._water.set_valve_open_ratio(vid, open_ratio)
+                        applied["water_valves"].append((vid, ratio))
+                bid = self._find_water_edge(["İkitelli", "Başakşehir"], district_slug="basaksehir")
+                if bid:
+                    self._water.set_burst_edge(bid, True)
+                    applied["water_burst_edges"].append(bid)
+
+            if self._traffic.is_initialized:
+                self._traffic.set_demand_multiplier(1.32)
+                for hints, d_slug, inc_type, cf in (
+                    (["Basın Ekspres", "TEM", "Süleyman Demirel"], "basaksehir", "closure", 0.0),
+                    (["Basın Ekspres", "TEM", "Mahmutbey"], "bagcilar", "closure", 0.0),
+                    (["TEM", "Doğan Araslı", "Esenyurt"], "esenyurt", "accident", 0.30),
+                ):
+                    rid = self._find_traffic_edge(hints, district_slug=d_slug)
+                    if rid:
+                        inc = self._traffic.set_incident(rid, inc_type, cf)
+                        if inc:
+                            applied["traffic_incidents"].append(
+                                (rid, inc["incident_type"], inc["capacity_factor"])
+                            )
+
+            if self._health.is_initialized:
+                for hints, d_slug, surge_n in (
+                    (["Çam ve Sakura", "Başakşehir"], "basaksehir", 115),
+                    (["Bağcılar EAH", "Bağcılar Eğitim"], "bagcilar", 55),
+                ):
+                    hid = self._find_health_facility(hints, district_slug=d_slug)
+                    if hid:
+                        added = self._health.set_surge(hid, surge_n)
+                        applied["health_surges"].append((hid, added))
+                iso = self._health.set_isochrone_origin(
+                    lng=28.7860,
+                    lat=41.0840,
+                    origin_name="İkitelli OSB – Başakşehir 112 Koordinasyon",
+                    district_slug="basaksehir",
+                )
+                applied["health_isochrone"] = iso
+
+            if self._education.is_initialized:
+                applied["education_rush_mode"] = self._education.set_rush_hour("afternoon_pickup")
 
         self.active_preset_id = preset_id
+        self.bump_state_version()
         return applied
 
     # -----------------------------------------------------------------------
@@ -846,7 +1171,21 @@ class CascadeSimulationEngine:
         )
         return water_st, traffic_st, energy_st, health_st, edu_st
 
+    def _domain_dep_versions(self) -> tuple[int, int, int, int, int]:
+        return (
+            int(getattr(self._water, "state_version", 0)) if self._water.is_initialized else 0,
+            int(getattr(self._traffic, "state_version", 0)) if self._traffic.is_initialized else 0,
+            int(getattr(self._energy, "state_version", 0)) if self._energy.is_initialized else 0,
+            int(getattr(self._health, "state_version", 0)) if self._health.is_initialized else 0,
+            int(getattr(self._education, "state_version", 0)) if self._education.is_initialized else 0,
+        )
+
     def compute_status(self) -> dict[str, Any]:
+        """Return version-cached unified 5-domain cascade status across all live engines."""
+        dep_versions = self._domain_dep_versions()
+        return self.get_or_compute_full_state(dep_versions, self._compute_status_uncached)
+
+    def _compute_status_uncached(self) -> dict[str, Any]:
         """Aggregate all 5 live engines into unified crisis metrics, 3D cascade links, timeline & hotspots."""
         water_st, traffic_st, energy_st, health_st, edu_st = self._safe_domain_states()
 
@@ -947,7 +1286,7 @@ class CascadeSimulationEngine:
         # Active rush-hour school zones impacted (filter to focused district if single-district preset)
         relevant_school_zones = [
             z for z in school_zones
-            if not focus_district or focus_district == "istanbul" or z.get("district_slug") == focus_district
+            if not focus_district or focus_district in ("istanbul", "all") or z.get("district_slug") == focus_district
         ]
         if rush_mode != "normal":
             for z in relevant_school_zones:
@@ -1082,6 +1421,13 @@ class CascadeSimulationEngine:
         ed_buses = int(ed_sum.get("active_shuttle_buses") or 0)
         ed_zone_cong = float(ed_sum.get("school_zone_congestion_added_pct") or 0.0)
         ed_overloaded = int(ed_sum.get("overloaded_schools_count") or 0)
+        ed_monitored_campuses = int(ed_sum.get("schools_count") or 0) + int(
+            ed_sum.get("universities_count") or 0
+        )
+        if ed_monitored_campuses <= 0:
+            ed_monitored_campuses = int(
+                ed_sum.get("total_facilities") or len(edu_st.get("facilities") or [])
+            )
         rush_pts = 28.0 if rush_mode == "morning_dropoff" else (22.0 if rush_mode == "afternoon_pickup" else 0.0)
         traffic_spill_pts = min(16.0, t_inc * 5.0) if rush_mode != "normal" else 0.0
         ed_score = round(
@@ -1101,11 +1447,21 @@ class CascadeSimulationEngine:
         ed_status = _classify_risk_level(ed_score)
         if rush_mode != "normal":
             mode_tr = "Sabah giriş" if rush_mode == "morning_dropoff" else "Akşam çıkış"
-            ed_headline = f"{mode_tr} servisleri aktif · {ed_buses} servis (+%{ed_zone_cong:.0f} yoğunluk)"
+            impacted_campuses = len(affected_school_names) or len(relevant_school_zones)
+            ed_headline = (
+                f"{mode_tr} servisleri aktif · {impacted_campuses} kampüs · "
+                f"{ed_buses} servis (+%{ed_zone_cong:.0f} yoğunluk)"
+            )
+            ed_primary_metric = f"{ed_buses} servis"
         elif len(infra_school_names) > 0:
             ed_headline = f"{len(infra_school_names)} kampüs altyapı kesintisinden etkilendi"
+            ed_primary_metric = f"{len(infra_school_names)} etkilenen kampüs"
         else:
-            ed_headline = f"Okul akışı normal · {ed_buses} aktif servis"
+            ed_headline = (
+                f"Okul akışı normal · {ed_monitored_campuses} kampüs izleniyor · "
+                f"{ed_buses} aktif servis"
+            )
+            ed_primary_metric = f"{ed_monitored_campuses} kampüs"
 
         domain_impacts: dict[str, dict[str, Any]] = {
             "water": {
@@ -1150,8 +1506,9 @@ class CascadeSimulationEngine:
                 "risk_score": ed_score,
                 "status": ed_status,
                 "headline": ed_headline,
-                "primary_metric": f"{ed_buses} servis" if rush_mode != "normal" else f"{len(infra_school_names)} kampüs",
+                "primary_metric": ed_primary_metric,
                 "affected_count": len(affected_school_names),
+                "monitored_campuses_count": ed_monitored_campuses,
             },
         }
 
@@ -1240,6 +1597,7 @@ class CascadeSimulationEngine:
         }
 
         return {
+            "city": self.city_slug,
             "active_preset": dict(active_preset) if active_preset else None,
             "overall_risk_score": overall_risk_score,
             "risk_level": risk_level,

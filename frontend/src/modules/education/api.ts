@@ -26,9 +26,18 @@ async function requestEducationJson<T>(path: string, init?: RequestInit): Promis
 
 export async function fetchEducationNetwork(
   district: EducationApiDistrict = 'all',
+  lod: 0 | 1 | 2 = 2,
+  bbox?: string | null,
 ): Promise<EducationNetworkResponse> {
+  const params = new URLSearchParams({
+    district,
+    lod: String(lod),
+  });
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
   return requestEducationJson<EducationNetworkResponse>(
-    `/education/network?district=${encodeURIComponent(district)}`,
+    `/education/network?${params.toString()}`,
   );
 }
 

@@ -14,6 +14,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.database import get_db
 from app.core.models import Alert, InfraNode
 from app.core.redis_ws import publish_event
+from app.core.state_cache import parse_bbox, project_network_payload
 from app.modules.energy.engine import (
     DISTRICT_DISPLAY_NAMES,
     MAX_LOAD_MULTIPLIER,
@@ -53,7 +54,13 @@ def _normalize_district(district: str | None, engine: EnergySimulationEngine) ->
     return val
 
 
-def _district_label(city_slug: str, district_slug: str) -> str:
+def _district_label(
+    city_slug: str,
+    district_slug: str,
+    engine: EnergySimulationEngine | None = None,
+) -> str:
+    if engine is not None and district_slug in engine.district_names:
+        return engine.district_names[district_slug]
     pack = city_registry.get(city_slug)
     for p in pack.pilots:
         if p.slug == district_slug:
@@ -91,12 +98,23 @@ async def _get_engine(db: AsyncSession, city: str | None = None) -> tuple[str, E
 async def get_energy_network(
     district: str = Query(default="all"),
     city: str = Query(default=DEFAULT_CITY_SLUG),
+    lod: int = Query(default=2, ge=0, le=2),
+    bbox: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Return real-time power grid state, load transfers, generation mix, and outage impacts."""
     city_slug, eng = await _get_engine(db, city)
     district_filter = _normalize_district(district, eng)
-    return eng.compute_state(district_filter=district_filter)
+    full_res = eng.compute_state(district_filter=district_filter)
+    projected = project_network_payload(
+        full_res,
+        domain="energy",
+        lod=lod,
+        bbox=parse_bbox(bbox),
+        state_version=eng.state_version,
+    )
+    projected["city"] = city_slug
+    return projected
 
 
 @router.post("/simulate/fault")
@@ -137,7 +155,7 @@ async def simulate_node_fault(
     created_alert: Alert | None = None
     if is_faulted:
         d_summary = district_result["summary"]
-        district_label = _district_label(city_slug, node_district)
+        district_label = _district_label(city_slug, node_district, eng)
         blackout_nhs = [
             nh["name"]
             for nh in district_result["affected_neighborhoods"]
@@ -263,9 +281,9 @@ async def simulate_peak_load(
     if has_blackout or has_overload:
         city_name = city_registry.get(city_slug).name
         district_label = (
-            f"{city_name} Pilot Şebeke"
+            f"{city_name} Elektrik Şebekesi"
             if response_district == "all"
-            else _district_label(city_slug, response_district)
+            else _district_label(city_slug, response_district, eng)
         )
         severity = "critical" if (has_blackout or len(gen_hospitals) > 0) else "warning"
         pct_label = int(round(multiplier * 100))

@@ -1,5 +1,6 @@
 # Martin MVT Vector Tile Server configuration
 # Exposes PostGIS tables (districts, neighborhoods, infra_nodes, infra_edges, facilities)
+# and LOD-aware MVT SQL functions (mvt_districts, mvt_neighborhoods)
 
 listen_addresses: '0.0.0.0:3000'
 keep_alive: 75
@@ -14,4 +15,4 @@ postgres:
       clip_geom: true
       buffer: 64
       extent: 4096
-    functions: false
+    functions: true

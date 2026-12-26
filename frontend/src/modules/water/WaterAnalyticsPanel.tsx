@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   flexRender,
@@ -26,9 +26,14 @@ import {
   Waves,
 } from 'lucide-react';
 import { createScenario, fetchLiveHydrology } from '../../lib/api';
+import { getDistrictNameTr } from '../../lib/districts';
 import { cn, formatCompact, formatNumber } from '../../lib/utils';
 import { useCommandStore } from '../../store/useCommandStore';
 import { EChartBox } from '../../components/charts/EChartBox';
+import {
+  DistrictFilterSelect,
+  findDistrictCenterInCache,
+} from '../../components/hud/DistrictFilterSelect';
 import { DamCylinder3D } from './DamCylinder3D';
 import { useWaterStore } from './useWaterStore';
 import {
@@ -37,11 +42,11 @@ import {
   useWaterSimMutations,
 } from './useWaterData';
 import {
-  DISTRICT_LABELS_TR,
   EDGE_STATUS_META,
   getDamFillColorHex,
   getEdgeMidpoint,
   getFacilityLabelTr,
+  getWaterDistrictLabelTr,
   isControllableValve,
   NODE_STATUS_META,
 } from './utils';
@@ -56,13 +61,8 @@ import type {
 export function WaterAnalyticsPanel() {
   const queryClient = useQueryClient();
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const cities = useCommandStore((s) => s.cities);
-  const activeCity = cities.find((c) => c.slug === activeCitySlug) ?? cities[0];
-  const PILOT_FILTERS: { id: WaterDistrictFilter; label: string }[] = [
-    { id: 'all', label: 'Tümü' },
-    ...(activeCity?.pilots ?? []).map((p) => ({ id: p.slug as WaterDistrictFilter, label: p.name })),
-  ];
-  const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
+  const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
+  const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
   const setScenariosDrawerOpen = useCommandStore((s) => s.setScenariosDrawerOpen);
   const setSimState = useCommandStore((s) => s.setSimState);
@@ -83,13 +83,41 @@ export function WaterAnalyticsPanel() {
   });
   const { valveMutation, resetMutation } = useWaterSimMutations();
 
-  const [valveFilter, setValveFilter] = useState<WaterDistrictFilter>('all');
+  const [valveFilter, setValveFilter] = useState<WaterDistrictFilter>(
+    () => selectedDistrictSlug ?? 'all',
+  );
   const [pipeSearch, setPipeSearch] = useState('');
   const [onlyAffectedPipes, setOnlyAffectedPipes] = useState(false);
   const [pipeSorting, setPipeSorting] = useState<SortingState>([
     { id: 'pressure_bar', desc: false },
   ]);
   const [savedToast, setSavedToast] = useState(false);
+
+  // Sync local district filter with global selectedDistrictSlug
+  useEffect(() => {
+    setValveFilter(selectedDistrictSlug ?? 'all');
+  }, [selectedDistrictSlug]);
+
+  const handleDistrictFilterChange = (slug: string) => {
+    setValveFilter(slug);
+    if (slug === 'all' || slug === 'citywide') {
+      selectDistrict(null);
+    } else {
+      const center = findDistrictCenterInCache(queryClient, activeCitySlug, slug);
+      selectDistrict(slug, getDistrictNameTr(slug), center);
+    }
+  };
+
+  const availableDistricts = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const n of network?.nodes ?? []) {
+      if (n.district_slug) slugs.add(n.district_slug);
+    }
+    for (const e of network?.edges ?? []) {
+      if (e.district_slug) slugs.add(e.district_slug);
+    }
+    return Array.from(slugs);
+  }, [network?.nodes, network?.edges]);
 
   const summary = network?.summary;
   const hasImpact =
@@ -140,9 +168,8 @@ export function WaterAnalyticsPanel() {
     },
   });
 
-  // Controllable valves list filtered by pilot tab
-  const effectiveValveFilter: WaterDistrictFilter =
-    valveFilter !== 'all' ? valveFilter : activePilotSlug ?? 'all';
+  // Controllable valves list filtered by active 39-district selector
+  const effectiveValveFilter: WaterDistrictFilter = valveFilter;
 
   const controllableValves = useMemo(() => {
     const nodes = network?.nodes ?? [];
@@ -353,9 +380,13 @@ export function WaterAnalyticsPanel() {
   // TanStack Pipe & Street Table
   const filteredEdges = useMemo(() => {
     const all = network?.edges ?? [];
-    if (!onlyAffectedPipes) return all;
-    return all.filter((e) => e.status !== 'normal');
-  }, [network?.edges, onlyAffectedPipes]);
+    const byDistrict =
+      effectiveValveFilter === 'all'
+        ? all
+        : all.filter((e) => e.district_slug === effectiveValveFilter);
+    if (!onlyAffectedPipes) return byDistrict;
+    return byDistrict.filter((e) => e.status !== 'normal');
+  }, [network?.edges, effectiveValveFilter, onlyAffectedPipes]);
 
   const pipeColumns = useMemo<ColumnDef<WaterEdge>[]>(
     () => [
@@ -445,7 +476,8 @@ export function WaterAnalyticsPanel() {
         e.street_name.toLowerCase().includes(q) ||
         e.name.toLowerCase().includes(q) ||
         e.neighborhood.toLowerCase().includes(q) ||
-        e.district_slug.toLowerCase().includes(q)
+        e.district_slug.toLowerCase().includes(q) ||
+        getWaterDistrictLabelTr(e.district_slug).toLowerCase().includes(q)
       );
     },
     getCoreRowModel: getCoreRowModel(),
@@ -671,7 +703,7 @@ export function WaterAnalyticsPanel() {
                               {fac.name}
                             </div>
                             <div className="truncate text-[9px] text-slate-400">
-                              {DISTRICT_LABELS_TR[fac.district_slug] ?? fac.district_slug} •{' '}
+                              {getWaterDistrictLabelTr(fac.district_slug)} •{' '}
                               {fac.neighborhood}
                             </div>
                           </div>
@@ -762,49 +794,50 @@ export function WaterAnalyticsPanel() {
         )}
       </div>
 
-      {/* 3. Quick Pilot Valve Control List */}
+      {/* 3. Quick 39-District Valve Control List */}
       <div className="hud-card rounded-xl p-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold text-slate-100">
-              Hızlı Pilot Vana Kontrolü
+              Hızlı İlçe &amp; Vana Kontrolü
             </h3>
             <p className="text-[10px] text-slate-400">
               Odaklamak için satıra, kesmek için düğmeye tıklayın
             </p>
           </div>
-          <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 tabular-nums">
+          <span className="shrink-0 whitespace-nowrap rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 tabular-nums">
             {controllableValves.length} vana
           </span>
         </div>
 
-        {/* Pilot District Filter Pills */}
-        <div className="mt-2 flex gap-1">
-          {PILOT_FILTERS.map((f) => {
-            const active = effectiveValveFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setValveFilter(f.id)}
-                className={cn(
-                  'flex-1 rounded-lg border py-1 text-[10px] font-medium transition cursor-pointer',
-                  active
-                    ? 'border-cyan-400/55 bg-cyan-500/20 text-cyan-100'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-cyan-500/25 hover:text-slate-200',
-                )}
-              >
-                {f.label}
-              </button>
-            );
-          })}
+        {/* Full 39-District Filter Pills + Dropdown */}
+        <div className="mt-2">
+          <DistrictFilterSelect
+            value={effectiveValveFilter}
+            onChange={handleDistrictFilterChange}
+            availableDistricts={availableDistricts}
+            accentClass="border-cyan-400/55 bg-cyan-500/20 text-cyan-100"
+          />
         </div>
 
         {/* Scrollable Valve Rows */}
         <div className="hud-scroll mt-2 max-h-[190px] space-y-1.5 overflow-y-auto pr-0.5">
           {controllableValves.length === 0 ? (
-            <div className="py-5 text-center text-[11px] text-slate-500">
-              Vana verileri yükleniyor...
+            <div className="space-y-1.5 py-5 text-center text-[11px] text-slate-500">
+              <div>
+                {effectiveValveFilter === 'all'
+                  ? 'Vana verileri yükleniyor...'
+                  : `${getWaterDistrictLabelTr(effectiveValveFilter)} için aktif vana kaydı bulunamadı.`}
+              </div>
+              {effectiveValveFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => handleDistrictFilterChange('all')}
+                  className="rounded-md border border-cyan-500/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  Tüm İlçeleri Göster
+                </button>
+              )}
             </div>
           ) : (
             controllableValves.map((v) => {
@@ -843,7 +876,7 @@ export function WaterAnalyticsPanel() {
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
                       <span className="truncate">
-                        {DISTRICT_LABELS_TR[v.district_slug] ?? v.district_slug} •{' '}
+                        {getWaterDistrictLabelTr(v.district_slug)} •{' '}
                         {v.neighborhood}
                       </span>
                       <span className="font-mono text-cyan-300/90 tabular-nums">

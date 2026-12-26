@@ -25,6 +25,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.city_pool import CityEnginePool
 from app.core.models import District, Facility, InfraEdge, InfraNode, Neighborhood
 from app.core.redis_ws import get_redis
+from app.core.state_cache import StateCacheMixin
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def _classify_pressure(pressure_bar: float) -> str:
     return "normal"
 
 
-class WaterSimulationEngine:
+class WaterSimulationEngine(StateCacheMixin):
     """Fast in-memory hydraulic simulation engine backed by PostGIS topology & Redis state."""
 
     def __init__(self, city_slug: str = DEFAULT_CITY_SLUG) -> None:
@@ -92,6 +93,8 @@ class WaterSimulationEngine:
         self.redis_state_key: str = f"twin:sim:{city_slug}:water:state"
         self.graph: nx.DiGraph = nx.DiGraph()
         self.edges_by_id: dict[str, tuple[str, str]] = {}
+        self.districts: dict[str, dict[str, Any]] = {}
+        self.district_names: dict[str, str] = {}
         self.neighborhoods: dict[tuple[str, str], dict[str, Any]] = {}
         self.facilities: list[dict[str, Any]] = []
 
@@ -99,11 +102,17 @@ class WaterSimulationEngine:
         self.valve_open_ratios: dict[str, float] = {}
         self.burst_edges: set[str] = set()
 
+        # Per-edge accounting cached alongside full state for O(N) district filtering
+        self._last_edge_losses: dict[str, float] = {}
+        self._last_affected_edge_ids: set[str] = set()
+
         self._initialized: bool = False
         self._init_lock = asyncio.Lock()
 
     @property
     def valid_districts(self) -> tuple[str, ...]:
+        if self.districts:
+            return ("all", *sorted(self.districts.keys()))
         pack = city_registry.get(self.city_slug)
         return ("all", *[p.slug for p in pack.pilots])
 
@@ -123,15 +132,35 @@ class WaterSimulationEngine:
             valve_open_ratios: dict[str, float] = {}
             burst_edges: set[str] = set()
 
-            # 1. Load districts map (scoped to city_slug)
+            # 1. Load districts map (scoped to city_slug — unlocks ALL city districts)
             d_rows = (
                 await session.execute(
-                    select(District.id, District.slug, District.name).where(
-                        District.city_slug == self.city_slug
-                    )
+                    select(
+                        District.id,
+                        District.slug,
+                        District.name,
+                        District.population,
+                        District.center_lng,
+                        District.center_lat,
+                    ).where(District.city_slug == self.city_slug)
                 )
             ).all()
-            district_slug_by_id = {int(r.id): str(r.slug) for r in d_rows}
+            district_slug_by_id: dict[int, str] = {}
+            districts: dict[str, dict[str, Any]] = {}
+            district_names: dict[str, str] = {}
+            for r in d_rows:
+                slug = str(r.slug).strip().lower()
+                name = str(r.name)
+                district_slug_by_id[int(r.id)] = slug
+                district_names[slug] = name
+                districts[slug] = {
+                    "id": int(r.id),
+                    "slug": slug,
+                    "name": name,
+                    "population": int(r.population or 0),
+                    "center_lng": float(r.center_lng or 0.0),
+                    "center_lat": float(r.center_lat or 0.0),
+                }
 
             # 2. Load pilot water nodes (scoped to city_slug)
             node_stmt = select(
@@ -259,18 +288,18 @@ class WaterSimulationEngine:
                 )
                 edges_by_id[edge_id] = (src_id, dst_id)
 
-            # 4. Load pilot neighborhoods (including PostGIS polygons)
+            # 4. Load ALL city neighborhoods (using fast LOD1 polygon fallback to geom)
+            nh_geom_expr = func.coalesce(Neighborhood.geom_lod1, Neighborhood.geom)
             n_stmt = (
                 select(
                     Neighborhood.id,
                     Neighborhood.district_id,
                     Neighborhood.name,
                     Neighborhood.population,
-                    func.ST_AsGeoJSON(Neighborhood.geom).label("geojson"),
+                    func.ST_AsGeoJSON(nh_geom_expr, 5).label("geojson"),
                 )
                 .where(
                     Neighborhood.city_slug == self.city_slug,
-                    Neighborhood.is_pilot.is_(True),
                 )
             )
             n_rows = (await session.execute(n_stmt)).all()
@@ -332,6 +361,8 @@ class WaterSimulationEngine:
 
             self.graph = graph
             self.edges_by_id = edges_by_id
+            self.districts = districts
+            self.district_names = district_names
             self.neighborhoods = neighborhoods
             self.facilities = facilities
             self.valve_open_ratios = valve_open_ratios
@@ -339,12 +370,14 @@ class WaterSimulationEngine:
 
             # 6. Restore persisted Redis simulation state if present, otherwise seed Redis
             await self._load_or_sync_redis_state()
+            self.bump_state_version()
 
             self._initialized = True
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             logger.info(
-                "WaterSimulationEngine initialized in %.1fms (%d nodes, %d pipes, %d valves, %d facilities, %d neighborhoods).",
+                "WaterSimulationEngine initialized in %.1fms (%d districts, %d nodes, %d pipes, %d valves, %d facilities, %d neighborhoods).",
                 elapsed_ms,
+                len(self.districts),
                 self.graph.number_of_nodes(),
                 self.graph.number_of_edges(),
                 len(self.valve_open_ratios),
@@ -368,6 +401,7 @@ class WaterSimulationEngine:
                     self.burst_edges = {
                         str(eid) for eid in saved_bursts if str(eid) in self.edges_by_id
                     }
+                self.bump_state_version()
                 return
         except Exception as exc:
             logger.debug("Could not read water sim state from Redis: %s", exc)
@@ -375,7 +409,7 @@ class WaterSimulationEngine:
         await self.sync_state_to_redis()
 
     async def sync_state_to_redis(self) -> None:
-        """Persist current mutable valve & burst state to Redis key `istanbul:sim:water:state`."""
+        """Persist current mutable valve & burst state to Redis key `twin:sim:{city}:water:state`."""
         payload = {
             "valve_open_ratios": self.valve_open_ratios,
             "burst_edges": sorted(self.burst_edges),
@@ -399,6 +433,7 @@ class WaterSimulationEngine:
     def set_valve_open_ratio(self, valve_id: str, open_ratio: float) -> float:
         clamped = round(max(0.0, min(1.0, float(open_ratio))), 3)
         self.valve_open_ratios[valve_id] = clamped
+        self.bump_state_version()
         return clamped
 
     def set_burst_edge(self, edge_id: str, active: bool) -> None:
@@ -406,6 +441,7 @@ class WaterSimulationEngine:
             self.burst_edges.add(edge_id)
         else:
             self.burst_edges.discard(edge_id)
+        self.bump_state_version()
 
     def reset_state(self, district: str | None = None) -> tuple[list[str], list[str]]:
         """Reset valves to 1.0 and clear burst edges (all or filtered by district).
@@ -432,13 +468,119 @@ class WaterSimulationEngine:
                 self.burst_edges.discard(eid)
                 cleared_bursts.append(eid)
 
+        self.bump_state_version()
         return reset_valves, cleared_bursts
 
     def compute_state(self, district: str = "all") -> dict[str, Any]:
-        """Run fast max-pressure hydraulic propagation and build complete API response payload."""
+        """Return memoized citywide hydraulic state or fast-filtered single-district state."""
         district_filter = (district or "all").strip().lower()
         if district_filter not in self.valid_districts:
             district_filter = "all"
+
+        full_state = self.get_or_compute_full_state((), self._compute_all_state)
+        if district_filter == "all":
+            return dict(full_state)
+        return self._filter_state_for_district(full_state, district_filter)
+
+    def _filter_state_for_district(
+        self, full_state: dict[str, Any], district_filter: str
+    ) -> dict[str, Any]:
+        """Derive single-district payload in O(N) from cached full city state."""
+        nodes_out = [n for n in full_state["nodes"] if n["district_slug"] == district_filter]
+        edges_out = [e for e in full_state["edges"] if e["district_slug"] == district_filter]
+        affected_neighborhoods = [
+            nh for nh in full_state["affected_neighborhoods"] if nh["district_slug"] == district_filter
+        ]
+        geojson_features = [
+            feat
+            for feat in full_state["affected_neighborhood_geojson"]["features"]
+            if feat["properties"]["district_slug"] == district_filter
+        ]
+        affected_streets = [
+            s for s in full_state["affected_streets"] if s["district_slug"] == district_filter
+        ]
+        affected_facilities = [
+            f for f in full_state["affected_facilities"] if f["district_slug"] == district_filter
+        ]
+
+        total_valves = 0
+        closed_valves = 0
+        throttled_valves = 0
+        pressure_samples: list[float] = []
+        for n in nodes_out:
+            if n["node_type"] in VALVE_NODE_TYPES:
+                total_valves += 1
+                if n["status"] == "closed":
+                    closed_valves += 1
+                elif n["status"] == "throttled":
+                    throttled_valves += 1
+            else:
+                pressure_samples.append(float(n["pressure_bar"]))
+
+        burst_pipes = 0
+        affected_pipes = 0
+        flow_loss_ls = 0.0
+        for e in edges_out:
+            eid = e["id"]
+            if e["status"] == "burst":
+                burst_pipes += 1
+            if eid in self._last_affected_edge_ids:
+                affected_pipes += 1
+            flow_loss_ls += self._last_edge_losses.get(eid, 0.0)
+
+        total_affected_population = sum(
+            int(nh["affected_population"]) for nh in affected_neighborhoods
+        )
+        affected_hospitals_count = sum(
+            1
+            for f in affected_facilities
+            if f["domain"] == "health" or "hospital" in str(f["facility_type"])
+        )
+        affected_schools_count = sum(
+            1
+            for f in affected_facilities
+            if f["domain"] == "education"
+            or f["facility_type"] in ("high_school", "university", "school")
+        )
+        avg_pressure = (
+            round(sum(pressure_samples) / len(pressure_samples), 2)
+            if pressure_samples
+            else 0.0
+        )
+
+        return {
+            "city": self.city_slug,
+            "district": district_filter,
+            "nodes": nodes_out,
+            "edges": edges_out,
+            "summary": {
+                "total_nodes": len(nodes_out),
+                "total_pipes": len(edges_out),
+                "total_valves": total_valves,
+                "closed_valves": closed_valves,
+                "throttled_valves": throttled_valves,
+                "burst_pipes": burst_pipes,
+                "affected_pipes": affected_pipes,
+                "affected_neighborhoods_count": len(affected_neighborhoods),
+                "affected_streets_count": len(affected_streets),
+                "affected_population": total_affected_population,
+                "affected_hospitals_count": affected_hospitals_count,
+                "affected_schools_count": affected_schools_count,
+                "avg_pressure_bar": avg_pressure,
+                "flow_loss_ls": round(flow_loss_ls, 1),
+            },
+            "affected_neighborhoods": affected_neighborhoods,
+            "affected_neighborhood_geojson": {
+                "type": "FeatureCollection",
+                "features": geojson_features,
+            },
+            "affected_streets": affected_streets,
+            "affected_facilities": affected_facilities,
+        }
+
+    def _compute_all_state(self) -> dict[str, Any]:
+        """Run fast max-pressure hydraulic propagation across the entire city graph."""
+        district_filter = "all"
 
         # 1. Identify nodes directly upstream of any active pipe burst (depressurization zone)
         burst_source_nodes: set[str] = set()
@@ -566,6 +708,8 @@ class WaterSimulationEngine:
         affected_pipes = 0
         burst_pipes = 0
         flow_loss_ls = 0.0
+        edge_losses: dict[str, float] = {}
+        affected_edge_ids: set[str] = set()
 
         # Track per-neighborhood & per-street impacts inside selected district filter
         # key: (district_slug, street_name, neighborhood)
@@ -583,16 +727,18 @@ class WaterSimulationEngine:
             u_out_p = outgoing_pressure.get(u, 0.0)
             v_in_p = incoming_pressure.get(v, 0.0)
             v_status = node_statuses.get(v, "normal")
+            edge_loss = 0.0
+            edge_affected = False
 
             if edge_id in self.burst_edges:
                 e_status = "burst"
                 e_pressure = 0.0
                 e_flow = 0.0
                 burst_pipes += 1
-                affected_pipes += 1
+                edge_affected = True
                 # Active main rupture leaks proportional to upstream pressure; closing upstream valve stops leak!
                 if u_out_p > 0.1:
-                    flow_loss_ls += base_flow * 1.65 * min(1.0, u_out_p / 3.5)
+                    edge_loss = base_flow * 1.65 * min(1.0, u_out_p / 3.5)
             elif is_backup:
                 # Standby redundant loop with one-way check valve:
                 # stays normal whenever target is healthy via its primary line; activates when target relies on it
@@ -607,13 +753,13 @@ class WaterSimulationEngine:
                     e_pressure = round(v_in_p, 2)
                     e_status = "low_pressure"
                     e_flow = round(base_flow * 0.95, 1)
-                    affected_pipes += 1
+                    edge_affected = True
                 else:
                     e_pressure = 0.0
                     e_status = "no_water"
                     e_flow = 0.0
-                    affected_pipes += 1
-                    flow_loss_ls += base_flow * 0.25
+                    edge_affected = True
+                    edge_loss = base_flow * 0.25
             else:
                 transmitted_p = max(0.0, u_out_p - float(e_data["friction_loss_bar"]))
                 e_pressure = round(transmitted_p, 2)
@@ -621,24 +767,31 @@ class WaterSimulationEngine:
 
                 if e_status == "no_water":
                     e_flow = 0.0
-                    affected_pipes += 1
-                    flow_loss_ls += base_flow
+                    edge_affected = True
+                    edge_loss = base_flow
                 elif v_status == "closed":
                     # Pipe upstream of a closed valve holds static head, zero forward flow
                     e_flow = 0.0
                 elif v_status == "throttled":
                     ratio = self.valve_open_ratios.get(v, 1.0)
                     e_flow = round(base_flow * ratio, 1)
-                    flow_loss_ls += base_flow * (1.0 - ratio) * 0.5
+                    edge_loss = base_flow * (1.0 - ratio) * 0.5
                     if e_status == "low_pressure":
-                        affected_pipes += 1
+                        edge_affected = True
                 elif e_status == "low_pressure":
                     scale = max(0.25, min(0.85, e_pressure / 3.5))
                     e_flow = round(base_flow * scale, 1)
-                    affected_pipes += 1
-                    flow_loss_ls += base_flow * (1.0 - scale)
+                    edge_affected = True
+                    edge_loss = base_flow * (1.0 - scale)
                 else:
                     e_flow = round(base_flow, 1)
+
+            if edge_affected:
+                affected_pipes += 1
+                affected_edge_ids.add(edge_id)
+            if edge_loss > 0.0:
+                flow_loss_ls += edge_loss
+                edge_losses[edge_id] = edge_loss
 
             edge_item = {
                 "id": edge_id,
@@ -845,7 +998,11 @@ class WaterSimulationEngine:
             "flow_loss_ls": round(flow_loss_ls, 1),
         }
 
+        self._last_edge_losses = edge_losses
+        self._last_affected_edge_ids = affected_edge_ids
+
         return {
+            "city": self.city_slug,
             "district": district_filter,
             "nodes": nodes_out,
             "edges": edges_out,

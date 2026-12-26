@@ -27,20 +27,25 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { createScenario } from '../../lib/api';
+import { getDistrictNameTr } from '../../lib/districts';
 import { cn, formatNumber } from '../../lib/utils';
 import { useCommandStore } from '../../store/useCommandStore';
 import { EChartBox } from '../../components/charts/EChartBox';
+import {
+  DistrictFilterSelect,
+  findDistrictCenterInCache,
+} from '../../components/hud/DistrictFilterSelect';
 import { TrafficCore3D } from './TrafficCore3D';
 import { useTrafficStore } from './useTrafficStore';
 import { useTrafficNetworkQuery, useTrafficSimMutations } from './useTrafficData';
 import {
   getCongestionColorHex,
   getPolylineMidpoint,
+  getTrafficDistrictLabelTr,
   getTrafficEdgeMidpoint,
   INCIDENT_BADGE_TAG_TR,
   isIncidentEdge,
   ROAD_CLASS_LABELS_TR,
-  TRAFFIC_DISTRICT_LABELS_TR,
   TRAFFIC_STATUS_META,
 } from './utils';
 import type {
@@ -60,13 +65,8 @@ const DEMAND_PRESETS: { value: number; label: string }[] = [
 export function TrafficAnalyticsPanel() {
   const queryClient = useQueryClient();
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const cities = useCommandStore((s) => s.cities);
-  const activeCity = cities.find((c) => c.slug === activeCitySlug) ?? cities[0];
-  const PILOT_FILTERS: { id: TrafficDistrictFilter; label: string }[] = [
-    { id: 'all', label: 'Tümü' },
-    ...(activeCity?.pilots ?? []).map((p) => ({ id: p.slug as TrafficDistrictFilter, label: p.name })),
-  ];
-  const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
+  const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
+  const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
   const setScenariosDrawerOpen = useCommandStore((s) => s.setScenariosDrawerOpen);
   const setSimState = useCommandStore((s) => s.setSimState);
@@ -78,7 +78,9 @@ export function TrafficAnalyticsPanel() {
   const { data: network } = useTrafficNetworkQuery(true, 'all');
   const { incidentMutation, demandMutation, resetMutation } = useTrafficSimMutations();
 
-  const [arteryFilter, setArteryFilter] = useState<TrafficDistrictFilter>('all');
+  const [arteryFilter, setArteryFilter] = useState<TrafficDistrictFilter>(
+    () => selectedDistrictSlug ?? 'all',
+  );
   const [roadSearch, setRoadSearch] = useState('');
   const [onlyProblemRoads, setOnlyProblemRoads] = useState(false);
   const [roadSorting, setRoadSorting] = useState<SortingState>([
@@ -86,6 +88,28 @@ export function TrafficAnalyticsPanel() {
   ]);
   const [demandSliderPct, setDemandSliderPct] = useState<number>(100);
   const [savedToast, setSavedToast] = useState(false);
+
+  useEffect(() => {
+    setArteryFilter(selectedDistrictSlug ?? 'all');
+  }, [selectedDistrictSlug]);
+
+  const handleDistrictFilterChange = (slug: string) => {
+    setArteryFilter(slug);
+    if (slug === 'all' || slug === 'citywide') {
+      selectDistrict(null);
+    } else {
+      const center = findDistrictCenterInCache(queryClient, activeCitySlug, slug);
+      selectDistrict(slug, getDistrictNameTr(slug), center);
+    }
+  };
+
+  const availableDistricts = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const e of network?.edges ?? []) {
+      if (e.district_slug) slugs.add(e.district_slug);
+    }
+    return Array.from(slugs);
+  }, [network?.edges]);
 
   const demandMultiplier = network?.demand_multiplier ?? 1.0;
 
@@ -198,8 +222,7 @@ export function TrafficAnalyticsPanel() {
   };
 
   // Filtered artery list for quick roadwork / closure toggles
-  const effectiveArteryFilter: TrafficDistrictFilter =
-    arteryFilter !== 'all' ? arteryFilter : activePilotSlug ?? 'all';
+  const effectiveArteryFilter: TrafficDistrictFilter = arteryFilter;
 
   const quickArteries = useMemo(() => {
     const edges = network?.edges ?? [];
@@ -223,9 +246,15 @@ export function TrafficAnalyticsPanel() {
       });
   }, [network?.edges, effectiveArteryFilter]);
 
-  // ECharts Speed & Congestion Comparison Chart (Top 8 busiest/impacted arteries)
+  // ECharts Speed & Congestion Comparison Chart (Top 8 busiest/impacted arteries with distinct non-truncated Y labels)
   const speedCongestionChartOption = useMemo<EChartsCoreOption>(() => {
-    const topEdges = [...(network?.edges ?? [])]
+    const sourceEdges =
+      effectiveArteryFilter === 'all'
+        ? (network?.edges ?? [])
+        : (network?.edges ?? []).filter((e) => e.district_slug === effectiveArteryFilter);
+    const pool = sourceEdges.length > 0 ? sourceEdges : (network?.edges ?? []);
+
+    const topEdges = [...pool]
       .sort((a, b) => {
         const aScore = (isIncidentEdge(a) ? 2 : 0) + a.vc_ratio;
         const bScore = (isIncidentEdge(b) ? 2 : 0) + b.vc_ratio;
@@ -234,16 +263,45 @@ export function TrafficAnalyticsPanel() {
       .slice(0, 8)
       .reverse();
 
-    const shortName = (s: string) => (s.length > 16 ? `${s.slice(0, 15)}…` : s);
+    const compactRoadName = (raw: string) =>
+      raw
+        .replace(/\bCaddesi\b/gi, 'Cad.')
+        .replace(/\bBulvarı\b/gi, 'Blv.')
+        .replace(/\bOtoyolu\b/gi, 'Oty.')
+        .replace(/\bSokağı\b/gi, 'Sk.')
+        .replace(/\bKavşağı\b/gi, 'Kvş.')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    // Ensure every Y-axis segment label is distinct without ellipsis truncation
+    const baseNameCounts = new Map<string, number>();
+    for (const edge of topEdges) {
+      const base = compactRoadName(edge.road_name || edge.name);
+      baseNameCounts.set(base, (baseNameCounts.get(base) ?? 0) + 1);
+    }
+    const usedLabels = new Map<string, number>();
+    const yLabels = topEdges.map((edge) => {
+      const base = compactRoadName(edge.road_name || edge.name);
+      let candidate = base;
+      if ((baseNameCounts.get(base) ?? 0) > 1) {
+        const hint = edge.neighborhood || getTrafficDistrictLabelTr(edge.district_slug);
+        if (hint) {
+          candidate = `${base} · ${hint}`;
+        }
+      }
+      const seen = usedLabels.get(candidate) ?? 0;
+      usedLabels.set(candidate, seen + 1);
+      return seen > 0 ? `${candidate} #${seen + 1}` : candidate;
+    });
 
     return {
       backgroundColor: 'transparent',
       animationDuration: 380,
       grid: {
         top: 24,
-        right: 34,
+        right: 32,
         bottom: 20,
-        left: 96,
+        left: 122,
       },
       legend: {
         top: 0,
@@ -268,7 +326,8 @@ export function TrafficAnalyticsPanel() {
           const meta = TRAFFIC_STATUS_META[edge.status];
           return `
             <div style="font-family:Inter,sans-serif">
-              <div style="font-weight:700;color:#f8fafc;margin-bottom:4px">${edge.road_name}</div>
+              <div style="font-weight:700;color:#f8fafc;margin-bottom:4px">${edge.road_name}${edge.neighborhood ? ` (${edge.neighborhood})` : ''}</div>
+              <div>İlçe: <b>${getTrafficDistrictLabelTr(edge.district_slug)}</b></div>
               <div>Anlık Hız: <b style="color:${meta?.hex ?? '#f59e0b'}">${edge.current_speed_kmh.toFixed(1)} km/s</b> (Serbest: ${edge.free_flow_speed_kmh.toFixed(0)} km/s)</div>
               <div>Doygunluk (v/C): <b>%${Math.round(edge.vc_ratio * 100)}</b></div>
               <div>Gecikme: <b>+${edge.delay_min.toFixed(1)} dk</b></div>
@@ -294,12 +353,12 @@ export function TrafficAnalyticsPanel() {
       },
       yAxis: {
         type: 'category',
-        data: topEdges.map((e) => shortName(e.road_name || e.name)),
+        data: yLabels,
         axisLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.2)' } },
         axisTick: { show: false },
         axisLabel: {
           color: '#cbd5e1',
-          fontSize: 9.5,
+          fontSize: 9,
           fontFamily: 'Inter, sans-serif',
         },
       },
@@ -352,20 +411,24 @@ export function TrafficAnalyticsPanel() {
         },
       ],
     };
-  }, [network?.edges]);
+  }, [network?.edges, effectiveArteryFilter]);
 
   // TanStack Road & Congestion Table
   const tableEdges = useMemo(() => {
     const all = network?.edges ?? [];
-    if (!onlyProblemRoads) return all;
-    return all.filter(
+    const byDistrict =
+      effectiveArteryFilter === 'all'
+        ? all
+        : all.filter((e) => e.district_slug === effectiveArteryFilter);
+    if (!onlyProblemRoads) return byDistrict;
+    return byDistrict.filter(
       (e) =>
         e.status === 'gridlock' ||
         e.status === 'congested' ||
         e.diverted_added_vph > 0 ||
         isIncidentEdge(e),
     );
-  }, [network?.edges, onlyProblemRoads]);
+  }, [network?.edges, effectiveArteryFilter, onlyProblemRoads]);
 
   const roadColumns = useMemo<ColumnDef<TrafficEdge>[]>(
     () => [
@@ -459,7 +522,8 @@ export function TrafficAnalyticsPanel() {
         e.road_name.toLowerCase().includes(q) ||
         e.name.toLowerCase().includes(q) ||
         e.neighborhood.toLowerCase().includes(q) ||
-        e.district_slug.toLowerCase().includes(q)
+        e.district_slug.toLowerCase().includes(q) ||
+        getTrafficDistrictLabelTr(e.district_slug).toLowerCase().includes(q)
       );
     },
     getCoreRowModel: getCoreRowModel(),
@@ -616,7 +680,7 @@ export function TrafficAnalyticsPanel() {
                           {st.road_name}
                         </div>
                         <div className="truncate text-[9px] text-red-200/75">
-                          {TRAFFIC_DISTRICT_LABELS_TR[st.district_slug] ?? st.district_slug} •{' '}
+                          {getTrafficDistrictLabelTr(st.district_slug)} •{' '}
                           {st.neighborhood}
                         </div>
                       </div>
@@ -820,33 +884,34 @@ export function TrafficAnalyticsPanel() {
           </span>
         </div>
 
-        {/* Pilot District Filter Pills */}
-        <div className="mt-2 flex gap-1">
-          {PILOT_FILTERS.map((f) => {
-            const active = effectiveArteryFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setArteryFilter(f.id)}
-                className={cn(
-                  'flex-1 rounded-lg border py-1 text-[10px] font-medium transition cursor-pointer',
-                  active
-                    ? 'border-amber-400/55 bg-amber-500/20 text-amber-100'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-amber-500/25 hover:text-slate-200',
-                )}
-              >
-                {f.label}
-              </button>
-            );
-          })}
+        {/* Full 39-District Filter Pills + Dropdown */}
+        <div className="mt-2">
+          <DistrictFilterSelect
+            value={effectiveArteryFilter}
+            onChange={handleDistrictFilterChange}
+            availableDistricts={availableDistricts}
+            accentClass="border-amber-400/55 bg-amber-500/20 text-amber-100"
+          />
         </div>
 
         {/* Scrollable Arteries List */}
         <div className="hud-scroll mt-2 max-h-[205px] space-y-1.5 overflow-y-auto pr-0.5">
           {quickArteries.length === 0 ? (
-            <div className="py-5 text-center text-[11px] text-slate-500">
-              Yol ağı verileri yükleniyor...
+            <div className="space-y-1.5 py-5 text-center text-[11px] text-slate-500">
+              <div>
+                {effectiveArteryFilter === 'all'
+                  ? 'Yol ağı verileri yükleniyor...'
+                  : `${getTrafficDistrictLabelTr(effectiveArteryFilter)} için kayıtlı arter bulunamadı.`}
+              </div>
+              {effectiveArteryFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => handleDistrictFilterChange('all')}
+                  className="rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                >
+                  Tüm İlçeleri Göster
+                </button>
+              )}
             </div>
           ) : (
             quickArteries.map((e) => {
@@ -878,7 +943,7 @@ export function TrafficAnalyticsPanel() {
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
                       <span className="truncate">
-                        {TRAFFIC_DISTRICT_LABELS_TR[e.district_slug] ?? e.district_slug} •{' '}
+                        {getTrafficDistrictLabelTr(e.district_slug)} •{' '}
                         {e.neighborhood}
                       </span>
                       <span className="font-mono text-amber-300/90 tabular-nums">

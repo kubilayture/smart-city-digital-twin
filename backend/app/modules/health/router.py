@@ -13,6 +13,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.database import get_db
 from app.core.models import Alert
 from app.core.redis_ws import publish_event
+from app.core.state_cache import parse_bbox, project_network_payload
 from app.modules.health.engine import (
     DISTRICT_DISPLAY_NAMES,
     HealthSimulationEngine,
@@ -49,7 +50,14 @@ def _normalize_district(district: str | None, engine: HealthSimulationEngine) ->
     return val
 
 
-def _district_label(city_slug: str, district_slug: str, fallback: str | None = None) -> str:
+def _district_label(
+    city_slug: str,
+    district_slug: str,
+    fallback: str | None = None,
+    engine: HealthSimulationEngine | None = None,
+) -> str:
+    if engine is not None and district_slug in engine.districts:
+        return str(engine.districts[district_slug]["name"])
     pack = city_registry.get(city_slug)
     for p in pack.pilots:
         if p.slug == district_slug:
@@ -83,12 +91,21 @@ async def _get_engine(db: AsyncSession, city: str | None = None) -> tuple[str, H
 async def get_health_network(
     district: str = Query(default="all"),
     city: str = Query(default=DEFAULT_CITY_SLUG),
+    lod: int = Query(default=2, ge=0, le=2),
+    bbox: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Return real-time hospital ER/ICU state, diversion arcs, active 112 isochrone, and KPIs."""
     city_slug, eng = await _get_engine(db, city)
     district_filter = _normalize_district(district, eng)
-    res = eng.compute_state(district_filter=district_filter)
+    full_res = eng.compute_state(district_filter=district_filter)
+    res = project_network_payload(
+        full_res,
+        domain="health",
+        lod=lod,
+        bbox=parse_bbox(bbox),
+        state_version=eng.state_version,
+    )
     res["city"] = city_slug
     return res
 
@@ -117,7 +134,7 @@ async def simulate_ambulance_isochrone(
     )
     await eng.sync_state_to_redis()
 
-    result = eng.compute_state(district_filter=response_district)
+    result = dict(eng.compute_state(district_filter=response_district))
     result["city"] = city_slug
 
     await publish_event(
@@ -157,7 +174,7 @@ async def simulate_er_surge(
     applied_surge = eng.set_surge(payload.hospital_id, payload.added_patients)
 
     city_state = eng.compute_state(district_filter="all")
-    response_state = (
+    response_state = dict(
         city_state
         if response_district == "all"
         else eng.compute_state(district_filter=response_district)
@@ -182,6 +199,7 @@ async def simulate_er_surge(
             city_slug,
             fac_meta["district_slug"],
             fac_meta.get("district_name"),
+            eng,
         )
 
         if is_diverting:
@@ -260,7 +278,7 @@ async def reset_health_simulation(
     eng.reset_state(district=target_district)
     await eng.sync_state_to_redis()
 
-    result = eng.compute_state(district_filter=target_district)
+    result = dict(eng.compute_state(district_filter=target_district))
     result["city"] = city_slug
 
     await publish_event(

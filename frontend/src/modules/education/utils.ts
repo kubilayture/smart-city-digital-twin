@@ -1,3 +1,4 @@
+import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
 import type {
   EducationFacility,
   EducationFacilityStatus,
@@ -6,32 +7,7 @@ import type {
 } from './types';
 
 export const EDUCATION_DISTRICT_LABELS_TR: Record<string, string> = {
-  all: 'Tümü',
-  kadikoy: 'Kadıköy',
-  besiktas: 'Beşiktaş',
-  fatih: 'Fatih',
-  citywide: 'Şehir Geneli',
-  uskudar: 'Üsküdar',
-  sisli: 'Şişli',
-  beyoglu: 'Beyoğlu',
-  sariyer: 'Sarıyer',
-  bakirkoy: 'Bakırköy',
-  maltepe: 'Maltepe',
-  atasehir: 'Ataşehir',
-  umraniye: 'Ümraniye',
-  zeytinburnu: 'Zeytinburnu',
-  eyupsultan: 'Eyüpsultan',
-  basaksehir: 'Başakşehir',
-  kartal: 'Kartal',
-  pendik: 'Pendik',
-  cankaya: 'Çankaya',
-  yenimahalle: 'Yenimahalle',
-  kecioren: 'Keçiören',
-  altindag: 'Altındağ',
-  mamak: 'Mamak',
-  etimesgut: 'Etimesgut',
-  sincan: 'Sincan',
-  golbasi: 'Gölbaşı',
+  ...ALL_DISTRICTS_TR,
 };
 
 export const EDUCATION_PILOT_SLUGS = new Set(['kadikoy', 'besiktas', 'fatih', 'cankaya', 'yenimahalle']);
@@ -208,8 +184,7 @@ export function getEducationTypeLabelTr(facilityType?: string): string {
 }
 
 export function getEducationDistrictLabelTr(slug?: string): string {
-  if (!slug) return 'İstanbul';
-  return EDUCATION_DISTRICT_LABELS_TR[slug] ?? slug;
+  return getDistrictNameTr(slug);
 }
 
 export function getFacilityColorMeta(

@@ -35,7 +35,7 @@ export default defineConfig({
         manualChunks: {
           maplibre: ['maplibre-gl'],
           deckgl: ['@deck.gl/core', '@deck.gl/layers', '@deck.gl/geo-layers', '@deck.gl/mapbox'],
-          echarts: ['echarts'],
+          echarts: ['echarts/core', 'echarts/charts', 'echarts/components', 'echarts/renderers'],
           three: ['three', '@react-three/fiber', '@react-three/drei'],
         },
       },

@@ -26,9 +26,9 @@ function DamCylinderScene({ fillPct, colorHex }: DamCylinderSceneProps) {
 
   const targetColor = useMemo(() => new THREE.Color(colorHex), [colorHex]);
 
-  // Subdivided disc for animated 3D water ripples on the top surface
+  // Subdivided disc (12x12 = 169 verts) for smooth low-overhead 3D water ripples
   const waveGeometry = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(1.18, 1.18, 22, 22);
+    const geo = new THREE.PlaneGeometry(1.18, 1.18, 12, 12);
     const pos = geo.attributes.position;
     const radius = 0.58;
     for (let i = 0; i < pos.count; i += 1) {
@@ -61,6 +61,7 @@ function DamCylinderScene({ fillPct, colorHex }: DamCylinderSceneProps) {
   }, []);
 
   const currentLevelRef = useRef(Math.max(0.08, Math.min(0.98, fillPct / 100)));
+  const waveFrameRef = useRef(0);
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
@@ -82,21 +83,25 @@ function DamCylinderScene({ fillPct, colorHex }: DamCylinderSceneProps) {
 
     if (waveSurfaceRef.current) {
       waveSurfaceRef.current.position.y = surfaceY + 0.006;
-      const pos = waveGeometry.attributes.position;
-      for (let i = 0; i < pos.count; i += 1) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const dist = Math.hypot(x, y);
-        const edgeFade = Math.max(0, 1 - (dist / 0.6) * 0.75);
-        const z =
-          (Math.sin(x * 7.5 + t * 2.8) * 0.024 +
-            Math.cos(y * 8.2 - t * 2.2) * 0.02 +
-            Math.sin(dist * 12 - t * 3.4) * 0.015) *
-          edgeFade;
-        pos.setZ(i, z);
+      waveFrameRef.current += 1;
+      // Throttle vertex displacement & normal recomputation to every 3rd frame (~20 Hz)
+      if (waveFrameRef.current % 3 === 0) {
+        const pos = waveGeometry.attributes.position;
+        for (let i = 0; i < pos.count; i += 1) {
+          const x = pos.getX(i);
+          const y = pos.getY(i);
+          const dist = Math.hypot(x, y);
+          const edgeFade = Math.max(0, 1 - (dist / 0.6) * 0.75);
+          const z =
+            (Math.sin(x * 7.5 + t * 2.8) * 0.024 +
+              Math.cos(y * 8.2 - t * 2.2) * 0.02 +
+              Math.sin(dist * 12 - t * 3.4) * 0.015) *
+            edgeFade;
+          pos.setZ(i, z);
+        }
+        pos.needsUpdate = true;
+        waveGeometry.computeVertexNormals();
       }
-      pos.needsUpdate = true;
-      waveGeometry.computeVertexNormals();
     }
 
     if (bubblesRef.current) {

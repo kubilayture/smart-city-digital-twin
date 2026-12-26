@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   fetchAlerts,
   fetchCities,
@@ -7,33 +7,71 @@ import {
   fetchIbbStatus,
   fetchLiveSeismic,
   fetchLiveWeather,
+  fetchNeighborhoodsGeoJson,
   fetchOverviewKpis,
-  fetchPilotNeighborhoods,
   fetchTelemetryHistory,
 } from './lib/api';
 import { useLiveWebSocket } from './lib/ws';
 import { MODULE_CONFIGS } from './lib/utils';
 import { useCommandStore } from './store/useCommandStore';
+import { useCrisisStore } from './modules/crisis/useCrisisStore';
 import { IstanbulMap } from './map/IstanbulMap';
 import { TopHudBar } from './components/hud/TopHudBar';
 import { LeftModuleDock } from './components/hud/LeftModuleDock';
 import { RightAnalyticsDrawer } from './components/hud/RightAnalyticsDrawer';
 import { BottomScenarioBar } from './components/hud/BottomScenarioBar';
-import { TimeMachineBar } from './components/hud/TimeMachineBar';
-import { CopilotDrawer } from './components/hud/CopilotDrawer';
-import { AlertCenterDrawer } from './components/hud/AlertCenterDrawer';
 import { ToastStack } from './components/hud/ToastStack';
-import { ValveControlPopover } from './modules/water/ValveControlPopover';
 import { useWaterNetworkQuery } from './modules/water/useWaterData';
-import { RoadIncidentPopover } from './modules/traffic/RoadIncidentPopover';
 import { useTrafficNetworkQuery } from './modules/traffic/useTrafficData';
-import { SubstationControlPopover } from './modules/energy/SubstationControlPopover';
 import { useEnergyNetworkQuery } from './modules/energy/useEnergyData';
-import { HospitalControlPopover } from './modules/health/HospitalControlPopover';
 import { useHealthNetworkQuery } from './modules/health/useHealthData';
-import { EducationControlPopover } from './modules/education/EducationControlPopover';
 import { useEducationNetworkQuery } from './modules/education/useEducationData';
-import { ScenarioCompareModal } from './modules/crisis/ScenarioCompareModal';
+
+// Code-split secondary drawers, modals, telemetry badge & module popovers
+const TimeMachineBar = lazy(() =>
+  import('./components/hud/TimeMachineBar').then((m) => ({ default: m.TimeMachineBar })),
+);
+const CopilotDrawer = lazy(() =>
+  import('./components/hud/CopilotDrawer').then((m) => ({ default: m.CopilotDrawer })),
+);
+const AlertCenterDrawer = lazy(() =>
+  import('./components/hud/AlertCenterDrawer').then((m) => ({
+    default: m.AlertCenterDrawer,
+  })),
+);
+const PerfHudBadge = lazy(() =>
+  import('./components/hud/PerfHudBadge').then((m) => ({ default: m.PerfHudBadge })),
+);
+const ScenarioCompareModal = lazy(() =>
+  import('./modules/crisis/ScenarioCompareModal').then((m) => ({
+    default: m.ScenarioCompareModal,
+  })),
+);
+const ValveControlPopover = lazy(() =>
+  import('./modules/water/ValveControlPopover').then((m) => ({
+    default: m.ValveControlPopover,
+  })),
+);
+const RoadIncidentPopover = lazy(() =>
+  import('./modules/traffic/RoadIncidentPopover').then((m) => ({
+    default: m.RoadIncidentPopover,
+  })),
+);
+const SubstationControlPopover = lazy(() =>
+  import('./modules/energy/SubstationControlPopover').then((m) => ({
+    default: m.SubstationControlPopover,
+  })),
+);
+const HospitalControlPopover = lazy(() =>
+  import('./modules/health/HospitalControlPopover').then((m) => ({
+    default: m.HospitalControlPopover,
+  })),
+);
+const EducationControlPopover = lazy(() =>
+  import('./modules/education/EducationControlPopover').then((m) => ({
+    default: m.EducationControlPopover,
+  })),
+);
 
 export function App() {
   const appRootRef = useRef<HTMLDivElement | null>(null);
@@ -50,11 +88,25 @@ export function App() {
       document.title = 'Akıllı Şehir Dijital İkiz — Modüler Şehir Kontrol Merkezi';
     }
   }, [activeCitySlug, cities]);
+
   const activeModule = useCommandStore((s) => s.activeModule);
-  const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
+  const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
+  const viewportLod = useCommandStore((s) => s.viewportLod);
+  const timeMachineOpen = useCommandStore((s) => s.timeMachineOpen);
+  const copilotOpen = useCommandStore((s) => s.copilotOpen);
+  const alertsDrawerOpen = useCommandStore((s) => s.alertsDrawerOpen);
+  const compareModalOpen = useCrisisStore((s) => s.compareModalOpen);
   const setLiveKpis = useCommandStore((s) => s.setLiveKpis);
   const seedTelemetryHistory = useCommandStore((s) => s.seedTelemetryHistory);
   const setAlerts = useCommandStore((s) => s.setAlerts);
+
+  // Defer CopilotDrawer chunk download until first open, then keep mounted to retain chat history
+  const [copilotEverOpened, setCopilotEverOpened] = useState(false);
+  useEffect(() => {
+    if (copilotOpen && !copilotEverOpened) {
+      setCopilotEverOpened(true);
+    }
+  }, [copilotOpen, copilotEverOpened]);
 
   const activeDomain = MODULE_CONFIGS[activeModule].domain;
 
@@ -89,19 +141,21 @@ export function App() {
     }
   }, [overviewKpis, setLiveKpis]);
 
-  // 2. Districts GeoJSON (city-scoped)
+  // 2. Districts GeoJSON (city-scoped + zoom LOD with seamless placeholderData)
   const { data: districtsGeoJson } = useQuery({
-    queryKey: ['geo-districts', activeCitySlug],
-    queryFn: fetchDistrictsGeoJson,
+    queryKey: ['geo-districts', activeCitySlug, viewportLod],
+    queryFn: () => fetchDistrictsGeoJson(viewportLod),
+    placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
     retry: 1,
   });
 
-  // 3. Pilot District Neighborhoods GeoJSON (city-scoped)
-  const { data: pilotGeoJson } = useQuery({
-    queryKey: ['geo-pilot', activeCitySlug, activePilotSlug],
-    queryFn: () => fetchPilotNeighborhoods(activePilotSlug!),
-    enabled: Boolean(activePilotSlug),
+  // 3. Selected District Neighborhoods GeoJSON (all 39 Istanbul districts!)
+  const { data: neighborhoodsGeoJson } = useQuery({
+    queryKey: ['geo-neighborhoods', activeCitySlug, selectedDistrictSlug],
+    queryFn: () => fetchNeighborhoodsGeoJson(selectedDistrictSlug, 2),
+    enabled: Boolean(selectedDistrictSlug),
+    placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
     retry: 1,
   });
@@ -185,7 +239,7 @@ export function App() {
       {/* Full-Screen 3D MapLibre + Deck.gl Map */}
       <IstanbulMap
         districts={districtsGeoJson}
-        pilotNeighborhoods={pilotGeoJson}
+        pilotNeighborhoods={selectedDistrictSlug ? neighborhoodsGeoJson : undefined}
         seismic={liveSeismic}
       />
 
@@ -193,18 +247,25 @@ export function App() {
       <TopHudBar ibbStatus={ibbStatus} weather={liveWeather} seismic={liveSeismic} />
       <LeftModuleDock />
       <RightAnalyticsDrawer districts={districtsGeoJson?.features ?? []} />
-      <ValveControlPopover network={waterNetwork} />
-      <RoadIncidentPopover network={trafficNetwork} />
-      <SubstationControlPopover network={energyNetwork} />
-      <HospitalControlPopover network={healthNetwork} />
-      <EducationControlPopover network={educationNetwork} />
-      <TimeMachineBar />
-      <CopilotDrawer />
+
+      <Suspense fallback={null}>
+        {activeModule === 'water' && <ValveControlPopover network={waterNetwork} />}
+        {activeModule === 'traffic' && <RoadIncidentPopover network={trafficNetwork} />}
+        {activeModule === 'energy' && <SubstationControlPopover network={energyNetwork} />}
+        {activeModule === 'health' && <HospitalControlPopover network={healthNetwork} />}
+        {activeModule === 'education' && <EducationControlPopover network={educationNetwork} />}
+        {timeMachineOpen && <TimeMachineBar />}
+        {copilotEverOpened && <CopilotDrawer />}
+        <PerfHudBadge />
+      </Suspense>
+
       <BottomScenarioBar />
 
       {/* Alerts Slide-Over, Scenario Comparison Modal & Live Toast Stack */}
-      <AlertCenterDrawer />
-      <ScenarioCompareModal />
+      <Suspense fallback={null}>
+        {alertsDrawerOpen && <AlertCenterDrawer />}
+        {compareModalOpen && <ScenarioCompareModal />}
+      </Suspense>
       <ToastStack />
     </div>
   );

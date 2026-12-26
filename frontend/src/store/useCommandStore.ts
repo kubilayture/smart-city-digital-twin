@@ -39,6 +39,12 @@ interface CommandState {
   showMartinMvt: boolean;
   showSeismicLayer: boolean;
 
+  // Game-engine viewport LOD & performance telemetry HUD
+  viewportLod: 0 | 1 | 2;
+  viewportZoom: number;
+  viewportBbox: string | null;
+  showPerfHud: boolean;
+
   // UI drawers & overlays
   rightDrawerOpen: boolean;
   alertsDrawerOpen: boolean;
@@ -67,6 +73,8 @@ interface CommandState {
   toggle3DPitch: () => void;
   toggleMartinMvt: () => void;
   toggleSeismicLayer: () => void;
+  setViewportLodState: (lod: 0 | 1 | 2, zoom: number, bbox: string | null) => void;
+  togglePerfHud: () => void;
   resetCamera: () => void;
   setRightDrawerOpen: (open: boolean) => void;
   toggleRightDrawer: () => void;
@@ -141,6 +149,11 @@ export const useCommandStore = create<CommandState>((set) => ({
   showMartinMvt: false,
   showSeismicLayer: false,
 
+  viewportLod: 0,
+  viewportZoom: 10.6,
+  viewportBbox: null,
+  showPerfHud: false,
+
   rightDrawerOpen: typeof window !== 'undefined' ? window.innerWidth >= 900 : true,
   alertsDrawerOpen: false,
   scenariosDrawerOpen: false,
@@ -169,6 +182,9 @@ export const useCommandStore = create<CommandState>((set) => ({
         selectedDistrictSlug: null,
         selectedDistrictName: null,
         activePilotSlug: null,
+        viewportLod: 0,
+        viewportZoom: targetCity.camera.zoom,
+        viewportBbox: null,
         simState: null,
         liveKpis: null,
         liveTelemetryByDomain: {},
@@ -207,7 +223,7 @@ export const useCommandStore = create<CommandState>((set) => ({
           cameraTarget: {
             lng: center[0],
             lat: center[1],
-            zoom: 12.6,
+            zoom: 12.8,
             pitch: state.is3DPitch ? 52 : 0,
             bearing: -8,
             duration: 1400,
@@ -218,7 +234,7 @@ export const useCommandStore = create<CommandState>((set) => ({
       }
       return {
         selectedDistrictSlug: slug,
-        selectedDistrictName: name ?? null,
+        selectedDistrictName: slug ? (name ?? slug) : null,
         activePilotSlug: null,
       };
     }),
@@ -282,6 +298,24 @@ export const useCommandStore = create<CommandState>((set) => ({
   toggle3DColumns: () => set((s) => ({ show3DColumns: !s.show3DColumns })),
   toggleMartinMvt: () => set((s) => ({ showMartinMvt: !s.showMartinMvt })),
   toggleSeismicLayer: () => set((s) => ({ showSeismicLayer: !s.showSeismicLayer })),
+  setViewportLodState: (lod, zoom, bbox) =>
+    set((s) => {
+      const nextZoom = Number.isFinite(zoom) ? Number(zoom.toFixed(2)) : s.viewportZoom;
+      const nextBbox = lod === 0 ? null : bbox;
+      if (
+        s.viewportLod === lod &&
+        s.viewportZoom === nextZoom &&
+        s.viewportBbox === nextBbox
+      ) {
+        return s;
+      }
+      return {
+        viewportLod: lod,
+        viewportZoom: nextZoom,
+        viewportBbox: nextBbox,
+      };
+    }),
+  togglePerfHud: () => set((s) => ({ showPerfHud: !s.showPerfHud })),
   toggle3DPitch: () =>
     set((s) => {
       const next3D = !s.is3DPitch;

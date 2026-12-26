@@ -61,8 +61,30 @@ export async function fetchOverviewKpis(): Promise<OverviewKpisResponse> {
   return requestJson<OverviewKpisResponse>('/overview/kpis');
 }
 
-export async function fetchDistrictsGeoJson(): Promise<DistrictFeatureCollection> {
-  return requestJson<DistrictFeatureCollection>('/geo/districts');
+export async function fetchDistrictsGeoJson(
+  lod: 0 | 1 | 2 = 1,
+  bbox?: string | null,
+): Promise<DistrictFeatureCollection> {
+  const params = new URLSearchParams({ lod: String(lod) });
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
+  return requestJson<DistrictFeatureCollection>(`/geo/districts?${params.toString()}`);
+}
+
+export async function fetchNeighborhoodsGeoJson(
+  district?: string | null,
+  lod: 0 | 1 | 2 = 2,
+  bbox?: string | null,
+): Promise<PilotFeatureCollection> {
+  const params = new URLSearchParams({ lod: String(lod) });
+  if (district) {
+    params.set('district', district);
+  }
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
+  return requestJson<PilotFeatureCollection>(`/geo/neighborhoods?${params.toString()}`);
 }
 
 export async function fetchPilotNeighborhoods(slug: PilotSlug): Promise<PilotFeatureCollection> {

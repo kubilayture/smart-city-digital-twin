@@ -5,6 +5,7 @@ import {
   Car,
   Compass,
   Droplets,
+  Gauge,
   GraduationCap,
   HeartPulse,
   Layers,
@@ -35,19 +36,21 @@ export function LeftModuleDock() {
   const show3DColumns = useCommandStore((s) => s.show3DColumns);
   const showMartinMvt = useCommandStore((s) => s.showMartinMvt);
   const showSeismicLayer = useCommandStore((s) => s.showSeismicLayer);
+  const showPerfHud = useCommandStore((s) => s.showPerfHud);
   const is3DPitch = useCommandStore((s) => s.is3DPitch);
   const toggle3DBuildings = useCommandStore((s) => s.toggle3DBuildings);
   const toggle3DColumns = useCommandStore((s) => s.toggle3DColumns);
   const toggleMartinMvt = useCommandStore((s) => s.toggleMartinMvt);
   const toggleSeismicLayer = useCommandStore((s) => s.toggleSeismicLayer);
+  const togglePerfHud = useCommandStore((s) => s.togglePerfHud);
   const toggle3DPitch = useCommandStore((s) => s.toggle3DPitch);
   const resetCamera = useCommandStore((s) => s.resetCamera);
 
   return (
     <aside className="pointer-events-none fixed left-3 top-20 bottom-20 z-20 flex flex-col justify-between">
       {/* Main 7-Module Vertical Dock */}
-      <div className="hud-glass pointer-events-auto flex flex-col gap-1 rounded-2xl p-1.5">
-        <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+      <div className="hud-glass hud-scroll pointer-events-auto flex max-h-full flex-col gap-0.5 overflow-y-auto rounded-2xl p-1.5">
+        <div className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
           Modüller
         </div>
         {MODULE_ITEMS.map(({ id, icon: Icon }) => {
@@ -60,7 +63,7 @@ export function LeftModuleDock() {
               onClick={() => setActiveModule(id)}
               title={cfg.description}
               className={cn(
-                'group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-all duration-200 cursor-pointer',
+                'group relative flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium whitespace-nowrap transition-all duration-200 cursor-pointer',
                 active
                   ? 'bg-slate-900/95 text-white shadow-[inset_0_0_0_1px_rgba(56,189,248,0.45)]'
                   : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-100',
@@ -68,7 +71,7 @@ export function LeftModuleDock() {
             >
               {active && (
                 <span
-                  className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r-full"
+                  className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-r-full"
                   style={{
                     backgroundColor: cfg.colorHex,
                     boxShadow: `0 0 10px ${cfg.colorHex}`,
@@ -85,7 +88,7 @@ export function LeftModuleDock() {
         })}
 
         {/* Divider */}
-        <div className="my-1.5 h-px bg-cyan-500/15" />
+        <div className="my-1 h-px bg-cyan-500/15" />
 
         {/* Map Quick Controls */}
         <div className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
@@ -97,10 +100,10 @@ export function LeftModuleDock() {
           onClick={toggle3DBuildings}
           title="3B Binaları Aç / Kapat"
           className={cn(
-            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer',
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
             show3DBuildings
-              ? 'bg-cyan-500/15 text-cyan-200 border border-cyan-500/30'
-              : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200 border border-transparent',
+              ? 'border border-cyan-500/30 bg-cyan-500/15 text-cyan-200'
+              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
           )}
         >
           <Building2 className="h-3.5 w-3.5 shrink-0" />
@@ -112,10 +115,10 @@ export function LeftModuleDock() {
           onClick={toggle3DColumns}
           title="3B Metrik Sütunlarını Aç / Kapat"
           className={cn(
-            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer',
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
             show3DColumns
-              ? 'bg-cyan-500/15 text-cyan-200 border border-cyan-500/30'
-              : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200 border border-transparent',
+              ? 'border border-cyan-500/30 bg-cyan-500/15 text-cyan-200'
+              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
           )}
         >
           <BarChart3 className="h-3.5 w-3.5 shrink-0" />
@@ -127,10 +130,10 @@ export function LeftModuleDock() {
           onClick={toggle3DPitch}
           title="2B / 3B Eğim Geçişi"
           className={cn(
-            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer',
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
             is3DPitch
-              ? 'bg-sky-500/15 text-sky-200 border border-sky-500/30'
-              : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200 border border-transparent',
+              ? 'border border-sky-500/30 bg-sky-500/15 text-sky-200'
+              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
           )}
         >
           {is3DPitch ? (
@@ -146,10 +149,10 @@ export function LeftModuleDock() {
           onClick={toggleMartinMvt}
           title="Martin PostGIS Canlı Vektör Karo (MVT) Katmanı"
           className={cn(
-            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer',
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
             showMartinMvt
-              ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/35'
-              : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200 border border-transparent',
+              ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
+              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
           )}
         >
           <MapIcon className="h-3.5 w-3.5 shrink-0" />
@@ -161,10 +164,10 @@ export function LeftModuleDock() {
           onClick={toggleSeismicLayer}
           title="Canlı Bölgesel Deprem Merkezleri (EMSC)"
           className={cn(
-            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer',
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
             showSeismicLayer
-              ? 'bg-rose-500/18 text-rose-200 border border-rose-500/40'
-              : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200 border border-transparent',
+              ? 'border border-rose-500/40 bg-rose-500/18 text-rose-200'
+              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
           )}
         >
           <Waves className="h-3.5 w-3.5 shrink-0" />
@@ -173,9 +176,24 @@ export function LeftModuleDock() {
 
         <button
           type="button"
+          onClick={togglePerfHud}
+          title="Canlı Performans, FPS & LOD Göstergesi (Ctrl+Shift+P)"
+          className={cn(
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
+            showPerfHud
+              ? 'border border-emerald-400/45 bg-emerald-500/18 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.2)]'
+              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
+          )}
+        >
+          <Gauge className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden md:inline">FPS / LOD</span>
+        </button>
+
+        <button
+          type="button"
           onClick={resetCamera}
           title="Aktif İl Geneline Dön"
-          className="flex items-center gap-2.5 rounded-xl border border-transparent px-2.5 py-1.5 text-xs font-medium text-slate-400 transition-all hover:bg-slate-900/60 hover:text-slate-100 cursor-pointer"
+          className="flex items-center gap-2.5 rounded-xl border border-transparent px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-400 transition-all hover:bg-slate-900/60 hover:text-slate-100 cursor-pointer"
         >
           <RotateCcw className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden md:inline">Sıfırla</span>

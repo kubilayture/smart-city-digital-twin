@@ -14,6 +14,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.database import get_db
 from app.core.models import Alert, InfraEdge, InfraNode
 from app.core.redis_ws import publish_event
+from app.core.state_cache import parse_bbox, project_network_payload
 from app.modules.water.engine import (
     DISTRICT_DISPLAY_NAMES,
     VALVE_NODE_TYPES,
@@ -50,7 +51,13 @@ def _normalize_district(district: str | None, engine: WaterSimulationEngine) -> 
     return val
 
 
-def _district_label(city_slug: str, district_slug: str) -> str:
+def _district_label(
+    city_slug: str,
+    district_slug: str,
+    engine: WaterSimulationEngine | None = None,
+) -> str:
+    if engine is not None and district_slug in engine.district_names:
+        return engine.district_names[district_slug]
     pack = city_registry.get(city_slug)
     for p in pack.pilots:
         if p.slug == district_slug:
@@ -183,14 +190,23 @@ async def get_city_dams(
 async def get_water_network(
     district: str = Query(default="all"),
     city: str = Query(default=DEFAULT_CITY_SLUG),
+    lod: int = Query(default=2, ge=0, le=2),
+    bbox: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Return real-time hydraulic state of pilot districts' water networks and impact metrics."""
+    """Return real-time hydraulic state of city water networks with LOD & BBox culling."""
     city_slug, eng = await _get_engine(db, city)
     district_filter = _normalize_district(district, eng)
-    res = eng.compute_state(district=district_filter)
-    res["city"] = city_slug
-    return res
+    full_res = eng.compute_state(district=district_filter)
+    projected = project_network_payload(
+        full_res,
+        domain="water",
+        lod=lod,
+        bbox=parse_bbox(bbox),
+        state_version=eng.state_version,
+    )
+    projected["city"] = city_slug
+    return projected
 
 
 @router.post("/simulate/valve")
@@ -252,7 +268,7 @@ async def simulate_valve_operation(
         ]
         nh_names = [nh["name"] for nh in district_result["affected_neighborhoods"]]
         severity = "critical" if (has_no_water or len(hospitals) > 0) else "warning"
-        district_label = _district_label(city_slug, valve_district)
+        district_label = _district_label(city_slug, valve_district, eng)
 
         action_tr = "Kapatıldı" if open_ratio <= 0.0 else f"%{int(round(open_ratio * 100))} Kısıldı"
         title = f"{district_label}: {node_meta['name']} {action_tr}"
@@ -354,7 +370,7 @@ async def simulate_pipe_burst(
     created_alert: Alert | None = None
     if payload.active:
         d_summary = district_result["summary"]
-        district_label = _district_label(city_slug, edge_district)
+        district_label = _district_label(city_slug, edge_district, eng)
         nh_names = [nh["name"] for nh in district_result["affected_neighborhoods"]]
         hospitals = [
             f["name"]

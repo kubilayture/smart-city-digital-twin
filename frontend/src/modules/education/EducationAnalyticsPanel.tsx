@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   flexRender,
@@ -28,15 +28,21 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { createScenario } from '../../lib/api';
+import { getDistrictNameTr } from '../../lib/districts';
 import { cn, formatCompact, formatNumber } from '../../lib/utils';
 import { useCommandStore } from '../../store/useCommandStore';
 import { EChartBox } from '../../components/charts/EChartBox';
+import {
+  DistrictFilterSelect,
+  findDistrictCenterInCache,
+} from '../../components/hud/DistrictFilterSelect';
 import { EducationCore3D } from './EducationCore3D';
 import { buildMergedEducationFacilities } from './educationLayers';
 import { useEducationStore } from './useEducationStore';
 import { useEducationNetworkQuery, useEducationSimMutations } from './useEducationData';
 import {
   EDUCATION_DEFICIT_PRESETS,
+  EDUCATION_PILOT_SLUGS,
   EDUCATION_STATUS_META,
   getClassSizeColorHex,
   getEducationDistrictLabelTr,
@@ -70,6 +76,9 @@ const RUSH_MODES: RushHourMode[] = [
 
 export function EducationAnalyticsPanel() {
   const queryClient = useQueryClient();
+  const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
+  const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
+  const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
   const setScenariosDrawerOpen = useCommandStore((s) => s.setScenariosDrawerOpen);
   const setSimState = useCommandStore((s) => s.setSimState);
@@ -90,12 +99,29 @@ export function EducationAnalyticsPanel() {
   const { data: network } = useEducationNetworkQuery(true, 'all');
   const { placeMutation, rushHourMutation, resetMutation } = useEducationSimMutations();
 
+  const [districtFilter, setDistrictFilter] = useState<string>(
+    () => selectedDistrictSlug ?? 'all',
+  );
   const [tableSearch, setTableSearch] = useState('');
   const [onlyOverloadedRows, setOnlyOverloadedRows] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([
     { id: 'occupancy_pct', desc: true },
   ]);
   const [savedToast, setSavedToast] = useState(false);
+
+  useEffect(() => {
+    setDistrictFilter(selectedDistrictSlug ?? 'all');
+  }, [selectedDistrictSlug]);
+
+  const handleDistrictFilterChange = (slug: string) => {
+    setDistrictFilter(slug);
+    if (slug === 'all' || slug === 'citywide') {
+      selectDistrict(null);
+    } else {
+      const center = findDistrictCenterInCache(queryClient, activeCitySlug, slug);
+      selectDistrict(slug, getDistrictNameTr(slug), center);
+    }
+  };
 
   const summary = network?.summary;
   const rushHourMode: RushHourMode = network?.rush_hour_mode ?? 'normal';
@@ -126,6 +152,14 @@ export function EducationAnalyticsPanel() {
     () => buildMergedEducationFacilities(network),
     [network],
   );
+
+  const availableDistricts = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const f of mergedFacilities) {
+      if (f.district_slug) slugs.add(f.district_slug);
+    }
+    return Array.from(slugs);
+  }, [mergedFacilities]);
 
   const hasAnySimulation =
     placedFacilities.length > 0 ||
@@ -348,13 +382,18 @@ export function EducationAnalyticsPanel() {
     };
   }, [districtStats]);
 
-  // TanStack Eğitim Kurumları Tablosu
+  // TanStack Eğitim Kurumları Tablosu (filtered by full 39-district selector)
   const tableData = useMemo(() => {
-    if (!onlyOverloadedRows) return mergedFacilities;
-    return mergedFacilities.filter(
+    const byDistrict = mergedFacilities.filter((f) => {
+      if (districtFilter === 'all') return true;
+      if (districtFilter === 'citywide') return !EDUCATION_PILOT_SLUGS.has(f.district_slug);
+      return f.district_slug === districtFilter;
+    });
+    if (!onlyOverloadedRows) return byDistrict;
+    return byDistrict.filter(
       (f) => f.status === 'overloaded' || f.status === 'crowded' || f.is_planned,
     );
-  }, [mergedFacilities, onlyOverloadedRows]);
+  }, [mergedFacilities, districtFilter, onlyOverloadedRows]);
 
   const columns = useMemo<ColumnDef<EducationFacility>[]>(
     () => [
@@ -613,7 +652,7 @@ export function EducationAnalyticsPanel() {
             </span>
           </button>
 
-          {/* 1-Click Deficit Presets */}
+          {/* 1-Click Deficit Presets (clean 2-line non-truncated labels) */}
           <div>
             <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
               Hızlı Açık Bölgesi Önerileri
@@ -625,10 +664,16 @@ export function EducationAnalyticsPanel() {
                   type="button"
                   disabled={isMutating}
                   onClick={() => handlePresetPlace(preset)}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950/75 px-1.5 py-1.5 text-[10px] font-semibold text-slate-200 transition hover:border-emerald-400/55 hover:bg-emerald-500/15 hover:text-emerald-100 disabled:opacity-50 cursor-pointer"
+                  title={`${preset.label} bölgesine ${PLACEMENT_TYPE_META[placementType].newLabel} yerleştir`}
+                  className="flex flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/75 px-1.5 py-1.5 text-center transition hover:border-emerald-400/55 hover:bg-emerald-500/15 hover:text-emerald-100 disabled:opacity-50 cursor-pointer"
                 >
-                  <MapPin className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
-                  <span className="truncate">{preset.label}</span>
+                  <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-semibold text-slate-100">
+                    <MapPin className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+                    {preset.neighborhood}
+                  </span>
+                  <span className="mt-0.5 whitespace-nowrap text-[8.5px] text-slate-400">
+                    {getEducationDistrictLabelTr(preset.district_slug)}
+                  </span>
                 </button>
               ))}
             </div>
@@ -763,18 +808,18 @@ export function EducationAnalyticsPanel() {
       {/* 3. Okul Giriş-Çıkış Servis Trafiği Modu */}
       <div className="hud-card rounded-xl p-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Bus className="h-3.5 w-3.5 text-amber-400" />
-            <h3 className="text-xs font-semibold text-slate-100">
-              Okul Giriş-Çıkış Servis Trafiği Modu
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Bus className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <h3 className="truncate text-xs font-semibold text-slate-100">
+              Okul Servis Trafiği Modu
             </h3>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={toggleShowCoverageRings}
               className={cn(
-                'rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
+                'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
                 showCoverageRings
                   ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
                   : 'border-slate-700 bg-slate-900 text-slate-500',
@@ -786,7 +831,7 @@ export function EducationAnalyticsPanel() {
               type="button"
               onClick={toggleShowShuttleZones}
               className={cn(
-                'rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
+                'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
                 showShuttleZones
                   ? 'border-amber-400/55 bg-amber-500/20 text-amber-200'
                   : 'border-slate-700 bg-slate-900 text-slate-500',
@@ -807,9 +852,10 @@ export function EducationAnalyticsPanel() {
                 key={mode}
                 type="button"
                 disabled={isMutating}
+                title={meta.label}
                 onClick={() => rushHourMutation.mutate({ mode, district: 'all' })}
                 className={cn(
-                  'rounded-lg border px-1.5 py-1.5 text-center text-[10px] font-semibold transition disabled:opacity-50 cursor-pointer',
+                  'whitespace-nowrap rounded-lg border px-1.5 py-1.5 text-center text-[10px] font-semibold transition disabled:opacity-50 cursor-pointer',
                   active
                     ? mode === 'normal'
                       ? 'border-indigo-400/65 bg-indigo-500/25 text-indigo-100 shadow-[0_0_12px_rgba(99,102,241,0.28)]'
@@ -817,7 +863,7 @@ export function EducationAnalyticsPanel() {
                     : 'border-slate-800 bg-slate-950/65 text-slate-400 hover:border-amber-500/35 hover:text-slate-200',
                 )}
               >
-                {meta.label}
+                {meta.shortLabel}
               </button>
             );
           })}
@@ -871,24 +917,40 @@ export function EducationAnalyticsPanel() {
       {/* 5. TanStack Eğitim Kurumları Tablosu */}
       <div className="hud-card rounded-xl p-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Building2 className="h-3.5 w-3.5 text-indigo-400" />
-            <h3 className="text-xs font-semibold text-slate-100">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Building2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+            <h3 className="truncate text-xs font-semibold text-slate-100">
               Eğitim Kurumları Tablosu
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={() => setOnlyOverloadedRows((v) => !v)}
-            className={cn(
-              'rounded-md border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
-              onlyOverloadedRows
-                ? 'border-rose-400/55 bg-rose-500/20 text-rose-200'
-                : 'border-slate-700 bg-slate-900/80 text-slate-400 hover:text-slate-200',
-            )}
-          >
-            {onlyOverloadedRows ? 'Yoğun / Yeni' : 'Tümü'}
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="font-mono text-[10px] text-indigo-300 tabular-nums">
+              {tableData.length} kurum
+            </span>
+            <button
+              type="button"
+              onClick={() => setOnlyOverloadedRows((v) => !v)}
+              className={cn(
+                'whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
+                onlyOverloadedRows
+                  ? 'border-rose-400/55 bg-rose-500/20 text-rose-200'
+                  : 'border-slate-700 bg-slate-900/80 text-slate-400 hover:text-slate-200',
+              )}
+            >
+              {onlyOverloadedRows ? 'Yoğun / Yeni' : 'Tümü'}
+            </button>
+          </div>
+        </div>
+
+        {/* Full 39-District Filter Pills + Dropdown */}
+        <div className="mt-2">
+          <DistrictFilterSelect
+            value={districtFilter}
+            onChange={handleDistrictFilterChange}
+            availableDistricts={availableDistricts}
+            includeCitywide
+            accentClass="border-indigo-400/55 bg-indigo-500/20 text-indigo-100"
+          />
         </div>
 
         <div className="relative mt-2">

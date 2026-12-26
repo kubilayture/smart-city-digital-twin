@@ -5,6 +5,7 @@ import {
   TextLayer,
 } from '@deck.gl/layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
+import type { ViewportLod } from '../../lib/viewportLod';
 import type {
   AffectedHotspot,
   CascadeLink,
@@ -18,6 +19,33 @@ import {
 } from './utils';
 
 export const CRISIS_LOOP_LENGTH = 120;
+
+interface CrisisDynamicCacheEntry {
+  hotspots: AffectedHotspot[];
+}
+
+const crisisDynamicCache = new WeakMap<CascadeStatusResponse, CrisisDynamicCacheEntry>();
+
+function getCrisisDynamicCached(status: CascadeStatusResponse): CrisisDynamicCacheEntry {
+  let entry = crisisDynamicCache.get(status);
+  if (!entry) {
+    entry = {
+      hotspots: (status.affected_hotspots ?? []).filter((h) =>
+        isFiniteCoord(h.lng, h.lat),
+      ),
+    };
+    crisisDynamicCache.set(status, entry);
+  }
+  return entry;
+}
+
+function getSeverityRank(severity?: string): number {
+  const sev = String(severity ?? 'medium').toLowerCase();
+  if (sev === 'critical') return 4;
+  if (sev === 'high') return 3;
+  if (sev === 'elevated' || sev === 'medium') return 2;
+  return 1;
+}
 
 function getHotspotColumnHeight(hotspot: AffectedHotspot): number {
   const sev = String(hotspot.severity ?? 'medium').toLowerCase();
@@ -42,6 +70,7 @@ export interface CrisisStaticLayerParams {
   selectedStepIndex: number | null;
   showCascadeArcs: boolean;
   showHotspots: boolean;
+  lod?: ViewportLod;
   callbacks: CrisisLayerCallbacks;
 }
 
@@ -52,17 +81,14 @@ export interface CrisisStaticLayerBundle {
 }
 
 /**
- * Builds stable GPU layers for Phase 6 Cross-Module Crisis Command mode:
- * - 3D Crisis Impact Pillars (`crisis-impact-columns`)
- * - Hotspot Core Beacons (`crisis-hotspots-core`)
- * - Domain-Tagged Labels (`crisis-hotspots-labels`)
- * - 3D Glowing Cross-Module Cascade Arcs (`crisis-cascade-arcs`)
+ * Builds stable GPU layers for Phase 6 Cross-Module Crisis Command mode.
  */
 export function buildCrisisStaticLayers({
   status,
   selectedStepIndex,
   showCascadeArcs,
   showHotspots,
+  lod = 2,
   callbacks,
 }: CrisisStaticLayerParams): CrisisStaticLayerBundle {
   const hotspotLayers: Layer[] = [];
@@ -76,7 +102,7 @@ export function buildCrisisStaticLayers({
     (l) => isFiniteCoord(l.from_lng, l.from_lat) && isFiniteCoord(l.to_lng, l.to_lat),
   );
 
-  // 1. 3D Crisis Impact Pillars + Core Beacons + Domain-Tagged Labels
+  // 1. 3D Crisis Impact Pillars + Core Beacons + LOD-capped Domain-Tagged Labels
   if (showHotspots && hotspots.length > 0) {
     hotspotLayers.push(
       new ColumnLayer<AffectedHotspot>({
@@ -101,7 +127,6 @@ export function buildCrisisStaticLayers({
           const domMeta = getCrisisDomainMeta(h.domain);
           const isCrit = String(h.severity ?? '').toLowerCase() === 'critical';
           if (isCrit) {
-            // Blend domain hue toward fierce crimson for critical towers
             return [
               Math.min(255, Math.round(domMeta.rgb[0] * 0.55 + 244 * 0.45)),
               Math.round(domMeta.rgb[1] * 0.55 + 63 * 0.45),
@@ -169,10 +194,18 @@ export function buildCrisisStaticLayers({
       }),
     );
 
+    const labelCap = lod === 0 ? 20 : lod === 1 ? 45 : hotspots.length;
+    const labeledHotspots =
+      lod < 2
+        ? [...hotspots]
+            .sort((a, b) => getSeverityRank(b.severity) - getSeverityRank(a.severity))
+            .slice(0, labelCap)
+        : hotspots;
+
     overLayers.push(
       new TextLayer<AffectedHotspot>({
         id: 'crisis-hotspots-labels',
-        data: hotspots,
+        data: labeledHotspots,
         pickable: false,
         getPosition: (h) => [h.lng, h.lat, getHotspotColumnHeight(h) + 64],
         getText: (h) => {
@@ -276,6 +309,7 @@ export interface CrisisDynamicLayerParams {
   status?: CascadeStatusResponse;
   showHotspots: boolean;
   pulse: number; // 0..1 sine wave
+  lod?: ViewportLod;
 }
 
 export interface CrisisDynamicLayerBundle {
@@ -283,7 +317,8 @@ export interface CrisisDynamicLayerBundle {
 }
 
 /**
- * Lightweight 60 FPS animated shockwave rings around every affected crisis hotspot.
+ * Zero-allocation 60 FPS animated shockwave rings around every affected crisis hotspot
+ * using WeakMap-cached arrays and GPU shader uniforms (`radiusScale`, `opacity`).
  */
 export function buildCrisisDynamicLayers({
   status,
@@ -292,14 +327,12 @@ export function buildCrisisDynamicLayers({
 }: CrisisDynamicLayerParams): CrisisDynamicLayerBundle {
   let hotspotsWaveLayer: Layer | null = null;
 
-  const hotspots = (status?.affected_hotspots ?? []).filter((h) =>
-    isFiniteCoord(h.lng, h.lat),
-  );
+  const cached = status ? getCrisisDynamicCached(status) : null;
 
-  if (showHotspots && hotspots.length > 0) {
+  if (showHotspots && cached && cached.hotspots.length > 0) {
     hotspotsWaveLayer = new ScatterplotLayer<AffectedHotspot>({
       id: 'crisis-hotspots-wave',
-      data: hotspots,
+      data: cached.hotspots,
       pickable: false,
       stroked: true,
       filled: true,
@@ -307,25 +340,17 @@ export function buildCrisisDynamicLayers({
       radiusMinPixels: 16,
       radiusMaxPixels: 110,
       lineWidthMinPixels: 2.5,
+      radiusScale: 0.48 + pulse * 0.72,
+      opacity: 0.22 + (1 - pulse) * 0.78,
       getPosition: (h) => [h.lng, h.lat, 18],
-      getRadius: (h) => {
-        const baseR = getClampedHotspotRadius(h);
-        return baseR * (0.48 + pulse * 0.72);
-      },
+      getRadius: (h) => getClampedHotspotRadius(h),
       getFillColor: (h) => {
         const domMeta = getCrisisDomainMeta(h.domain);
-        const alpha = Math.round(92 * (1 - pulse * 0.78));
-        return [domMeta.rgb[0], domMeta.rgb[1], domMeta.rgb[2], alpha];
+        return [domMeta.rgb[0], domMeta.rgb[1], domMeta.rgb[2], 92];
       },
       getLineColor: (h) => {
         const domMeta = getCrisisDomainMeta(h.domain);
-        const alpha = Math.round(245 * (1 - pulse * 0.56));
-        return [domMeta.rgb[0], domMeta.rgb[1], domMeta.rgb[2], alpha];
-      },
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
+        return [domMeta.rgb[0], domMeta.rgb[1], domMeta.rgb[2], 245];
       },
     });
   }

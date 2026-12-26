@@ -13,6 +13,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.database import get_db
 from app.core.models import Alert
 from app.core.redis_ws import publish_event
+from app.core.state_cache import parse_bbox, project_network_payload
 from app.modules.education.engine import (
     DISTRICT_DISPLAY_NAMES,
     FACILITY_TYPE_DEFAULTS,
@@ -56,10 +57,17 @@ def _normalize_district(district: str | None, engine: EducationSimulationEngine)
     return val
 
 
-def _district_label(city_slug: str, district_slug: str, fallback: str | None = None) -> str:
+def _district_label(
+    city_slug: str,
+    district_slug: str,
+    fallback: str | None = None,
+    engine: EducationSimulationEngine | None = None,
+) -> str:
     pack = city_registry.get(city_slug)
     if district_slug == "all":
         return f"{pack.name} Geneli"
+    if engine is not None and district_slug in engine.districts:
+        return str(engine.districts[district_slug]["name"])
     for p in pack.pilots:
         if p.slug == district_slug:
             return p.name
@@ -92,12 +100,21 @@ async def _get_engine(db: AsyncSession, city: str | None = None) -> tuple[str, E
 async def get_education_network(
     district: str = Query(default="all"),
     city: str = Query(default=DEFAULT_CITY_SLUG),
+    lod: int = Query(default=2, ge=0, le=2),
+    bbox: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Return real-time education facilities, placed schools/libraries, relief arcs, and rush-hour zones."""
     city_slug, eng = await _get_engine(db, city)
     district_filter = _normalize_district(district, eng)
-    return eng.compute_state(district_filter=district_filter)
+    full_res = eng.compute_state(district_filter=district_filter)
+    return project_network_payload(
+        full_res,
+        domain="education",
+        lod=lod,
+        bbox=parse_bbox(bbox),
+        state_version=eng.state_version,
+    )
 
 
 @router.post("/simulate/place")
@@ -146,6 +163,7 @@ async def simulate_place_facility(
         city_slug,
         placed_full["district_slug"],
         placed_full.get("district_name"),
+        eng,
     )
     type_label = FACILITY_TYPE_DEFAULTS[payload.facility_type]["label_tr"]
 
@@ -235,7 +253,7 @@ async def simulate_school_rush_hour(
     response_state = eng.compute_state(district_filter=response_district)
     summary = response_state["summary"]
     meta = RUSH_HOUR_META[mode]
-    district_label = _district_label(city_slug, response_district)
+    district_label = _district_label(city_slug, response_district, engine=eng)
 
     is_rush = mode != "normal"
     severity = "warning" if is_rush else "info"

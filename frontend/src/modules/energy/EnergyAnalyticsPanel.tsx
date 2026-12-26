@@ -29,21 +29,28 @@ import {
   ZapOff,
 } from 'lucide-react';
 import { createScenario } from '../../lib/api';
+import { getDistrictNameTr } from '../../lib/districts';
 import { cn, formatNumber } from '../../lib/utils';
 import { useCommandStore } from '../../store/useCommandStore';
 import { EChartBox } from '../../components/charts/EChartBox';
+import {
+  DistrictFilterSelect,
+  findDistrictCenterInCache,
+} from '../../components/hud/DistrictFilterSelect';
 import { EnergyCore3D } from './EnergyCore3D';
 import { useEnergyStore } from './useEnergyStore';
 import { useEnergyNetworkQuery, useEnergySimMutations } from './useEnergyData';
 import {
-  ENERGY_DISTRICT_LABELS_TR,
   ENERGY_EDGE_STATUS_META,
   ENERGY_EDGE_TYPE_LABELS_TR,
   ENERGY_IMPACT_META,
   ENERGY_NODE_STATUS_META,
+  formatEnergyNodeTitle,
+  getEnergyDistrictLabelTr,
   getEnergyFacilityLabelTr,
   getEnergyPolylineMidpoint,
   getUtilizationColorHex,
+  hasVoltageInName,
   isFiniteCoord,
   isHospitalFacility,
 } from './utils';
@@ -66,13 +73,8 @@ const LOAD_PRESETS: { value: number; label: string }[] = [
 export function EnergyAnalyticsPanel() {
   const queryClient = useQueryClient();
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const cities = useCommandStore((s) => s.cities);
-  const activeCity = cities.find((c) => c.slug === activeCitySlug) ?? cities[0];
-  const PILOT_FILTERS: { id: EnergyDistrictFilter; label: string }[] = [
-    { id: 'all', label: 'Tümü' },
-    ...(activeCity?.pilots ?? []).map((p) => ({ id: p.slug as EnergyDistrictFilter, label: p.name })),
-  ];
-  const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
+  const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
+  const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
   const setScenariosDrawerOpen = useCommandStore((s) => s.setScenariosDrawerOpen);
   const setSimState = useCommandStore((s) => s.setSimState);
@@ -84,7 +86,9 @@ export function EnergyAnalyticsPanel() {
   const { data: network } = useEnergyNetworkQuery(true, 'all');
   const { faultMutation, peakLoadMutation, resetMutation } = useEnergySimMutations();
 
-  const [nodeFilter, setNodeFilter] = useState<EnergyDistrictFilter>('all');
+  const [nodeFilter, setNodeFilter] = useState<EnergyDistrictFilter>(
+    () => selectedDistrictSlug ?? 'all',
+  );
   const [tableTab, setTableTab] = useState<'nodes' | 'edges'>('nodes');
   const [tableSearch, setTableSearch] = useState('');
   const [onlyProblemRows, setOnlyProblemRows] = useState(false);
@@ -96,6 +100,20 @@ export function EnergyAnalyticsPanel() {
   ]);
   const [loadSliderPct, setLoadSliderPct] = useState<number>(100);
   const [savedToast, setSavedToast] = useState(false);
+
+  useEffect(() => {
+    setNodeFilter(selectedDistrictSlug ?? 'all');
+  }, [selectedDistrictSlug]);
+
+  const handleDistrictFilterChange = (slug: string) => {
+    setNodeFilter(slug);
+    if (slug === 'all' || slug === 'citywide') {
+      selectDistrict(null);
+    } else {
+      const center = findDistrictCenterInCache(queryClient, activeCitySlug, slug);
+      selectDistrict(slug, getDistrictNameTr(slug), center);
+    }
+  };
 
   const loadMultiplier = network?.load_multiplier ?? 1.0;
   const autoLoadTransfer = network?.auto_load_transfer ?? true;
@@ -215,9 +233,19 @@ export function EnergyAnalyticsPanel() {
     safeFlyTo(fac.lng, fac.lat, 16.0);
   };
 
+  const availableDistricts = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const n of nodes) {
+      if (n.district_slug) slugs.add(n.district_slug);
+    }
+    for (const e of edges) {
+      if (e.district_slug) slugs.add(e.district_slug);
+    }
+    return Array.from(slugs);
+  }, [nodes, edges]);
+
   // Filtered quick substation/transformer control list
-  const effectiveNodeFilter: EnergyDistrictFilter =
-    nodeFilter !== 'all' ? nodeFilter : activePilotSlug ?? 'all';
+  const effectiveNodeFilter: EnergyDistrictFilter = nodeFilter;
 
   const quickNodes = useMemo(() => {
     const statusPriority: Record<string, number> = {
@@ -353,7 +381,8 @@ export function EnergyAnalyticsPanel() {
           const meta = ENERGY_NODE_STATUS_META[node.status];
           return `
             <div style="font-family:Inter,sans-serif">
-              <div style="font-weight:700;color:#f8fafc;margin-bottom:3px">${node.name} (${node.voltage_kv} kV)</div>
+              <div style="font-weight:700;color:#f8fafc;margin-bottom:3px">${formatEnergyNodeTitle(node.name, node.voltage_kv)}</div>
+              <div>İlçe: <b>${getEnergyDistrictLabelTr(node.district_slug)}</b></div>
               <div>Durum: <b style="color:${meta?.hex ?? '#a855f7'}">${meta?.label ?? node.status}</b></div>
               <div>Kullanım: <b>%${node.utilization_pct.toFixed(1)}</b></div>
               <div>Yük: <b>${node.current_load_mw.toFixed(1)} MW</b> / ${node.capacity_mva.toFixed(0)} MVA</div>
@@ -428,9 +457,13 @@ export function EnergyAnalyticsPanel() {
 
   // TanStack Table 1: Substations & Transformers
   const filteredNodes = useMemo(() => {
-    if (!onlyProblemRows) return nodes;
-    return nodes.filter((n) => n.status !== 'normal' || n.utilization_pct >= 85);
-  }, [nodes, onlyProblemRows]);
+    const byDistrict =
+      effectiveNodeFilter === 'all'
+        ? nodes
+        : nodes.filter((n) => n.district_slug === effectiveNodeFilter);
+    if (!onlyProblemRows) return byDistrict;
+    return byDistrict.filter((n) => n.status !== 'normal' || n.utilization_pct >= 85);
+  }, [nodes, effectiveNodeFilter, onlyProblemRows]);
 
   const nodeColumns = useMemo<ColumnDef<EnergyNode>[]>(
     () => [
@@ -450,7 +483,9 @@ export function EnergyAnalyticsPanel() {
                 <span className="truncate font-medium text-slate-200">{n.name}</span>
               </div>
               <div className="truncate text-[9px] text-slate-400">
-                {n.voltage_kv} kV • {n.neighborhood}
+                {hasVoltageInName(n.name)
+                  ? `${getEnergyDistrictLabelTr(n.district_slug)} • ${n.neighborhood}`
+                  : `${n.voltage_kv} kV • ${n.neighborhood}`}
               </div>
             </div>
           );
@@ -520,6 +555,7 @@ export function EnergyAnalyticsPanel() {
         n.name.toLowerCase().includes(q) ||
         n.neighborhood.toLowerCase().includes(q) ||
         n.district_slug.toLowerCase().includes(q) ||
+        getEnergyDistrictLabelTr(n.district_slug).toLowerCase().includes(q) ||
         `${n.voltage_kv}`.includes(q)
       );
     },
@@ -530,14 +566,18 @@ export function EnergyAnalyticsPanel() {
 
   // TanStack Table 2: Feeders & Lines
   const filteredEdges = useMemo(() => {
-    if (!onlyProblemRows) return edges;
-    return edges.filter(
+    const byDistrict =
+      effectiveNodeFilter === 'all'
+        ? edges
+        : edges.filter((e) => e.district_slug === effectiveNodeFilter);
+    if (!onlyProblemRows) return byDistrict;
+    return byDistrict.filter(
       (e) =>
         e.status === 'overload' ||
         e.status === 'de_energized' ||
         e.status === 'backup_transfer',
     );
-  }, [edges, onlyProblemRows]);
+  }, [edges, effectiveNodeFilter, onlyProblemRows]);
 
   const edgeColumns = useMemo<ColumnDef<EnergyEdge>[]>(
     () => [
@@ -611,6 +651,7 @@ export function EnergyAnalyticsPanel() {
         e.name.toLowerCase().includes(q) ||
         e.neighborhood.toLowerCase().includes(q) ||
         e.district_slug.toLowerCase().includes(q) ||
+        getEnergyDistrictLabelTr(e.district_slug).toLowerCase().includes(q) ||
         e.edge_type.toLowerCase().includes(q)
       );
     },
@@ -748,9 +789,11 @@ export function EnergyAnalyticsPanel() {
                     >
                       <ZapOff className="h-2.5 w-2.5 text-red-300" />
                       <span>{n.name}</span>
-                      <span className="font-mono text-[9px] text-red-200/90">
-                        ({n.voltage_kv}kV)
-                      </span>
+                      {!hasVoltageInName(n.name) && (
+                        <span className="font-mono text-[9px] text-red-200/90">
+                          ({n.voltage_kv}kV)
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -837,7 +880,7 @@ export function EnergyAnalyticsPanel() {
                             </span>
                           </div>
                           <div className="text-[9px] text-slate-400">
-                            {ENERGY_DISTRICT_LABELS_TR[nb.district_slug] ?? nb.district_slug} •{' '}
+                            {getEnergyDistrictLabelTr(nb.district_slug)} •{' '}
                             {formatNumber(nb.affected_population)} kişi
                           </div>
                         </div>
@@ -1094,33 +1137,34 @@ export function EnergyAnalyticsPanel() {
           </span>
         </div>
 
-        {/* Pilot District Filter Pills */}
-        <div className="mt-2 flex gap-1">
-          {PILOT_FILTERS.map((f) => {
-            const active = effectiveNodeFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setNodeFilter(f.id)}
-                className={cn(
-                  'flex-1 rounded-lg border py-1 text-[10px] font-medium transition cursor-pointer',
-                  active
-                    ? 'border-purple-400/55 bg-purple-500/20 text-purple-100'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-purple-500/25 hover:text-slate-200',
-                )}
-              >
-                {f.label}
-              </button>
-            );
-          })}
+        {/* Full 39-District Filter Pills + Dropdown */}
+        <div className="mt-2">
+          <DistrictFilterSelect
+            value={effectiveNodeFilter}
+            onChange={handleDistrictFilterChange}
+            availableDistricts={availableDistricts}
+            accentClass="border-purple-400/55 bg-purple-500/20 text-purple-100"
+          />
         </div>
 
         {/* Scrollable Substations/Transformers List */}
         <div className="hud-scroll mt-2 max-h-[205px] space-y-1.5 overflow-y-auto pr-0.5">
           {quickNodes.length === 0 ? (
-            <div className="py-5 text-center text-[11px] text-slate-500">
-              Enerji şebekesi verileri yükleniyor...
+            <div className="space-y-1.5 py-5 text-center text-[11px] text-slate-500">
+              <div>
+                {effectiveNodeFilter === 'all'
+                  ? 'Enerji şebekesi verileri yükleniyor...'
+                  : `${getEnergyDistrictLabelTr(effectiveNodeFilter)} için kayıtlı trafo bulunamadı.`}
+              </div>
+              {effectiveNodeFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => handleDistrictFilterChange('all')}
+                  className="rounded-md border border-purple-500/35 bg-purple-500/15 px-2 py-0.5 text-[10px] font-semibold text-purple-200 hover:bg-purple-500/25 cursor-pointer"
+                >
+                  Tüm İlçeleri Göster
+                </button>
+              )}
             </div>
           ) : (
             quickNodes.map((n) => {
@@ -1149,13 +1193,15 @@ export function EnergyAnalyticsPanel() {
                       <span className="truncate text-[11px] font-semibold text-slate-100">
                         {n.name}
                       </span>
-                      <span className="shrink-0 rounded bg-slate-800/90 px-1 py-0.2 font-mono text-[8.5px] text-purple-300">
-                        {n.voltage_kv}kV
-                      </span>
+                      {!hasVoltageInName(n.name) && (
+                        <span className="shrink-0 rounded bg-slate-800/90 px-1 py-0.2 font-mono text-[8.5px] text-purple-300">
+                          {n.voltage_kv}kV
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
                       <span className="truncate">
-                        {ENERGY_DISTRICT_LABELS_TR[n.district_slug] ?? n.district_slug} •{' '}
+                        {getEnergyDistrictLabelTr(n.district_slug)} •{' '}
                         {n.neighborhood}
                       </span>
                       <span className="font-mono text-purple-300/90 tabular-nums">

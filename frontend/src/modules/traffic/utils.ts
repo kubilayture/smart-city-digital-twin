@@ -1,3 +1,4 @@
+import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
 import type {
   TrafficEdge,
   TrafficEdgeStatus,
@@ -6,19 +7,14 @@ import type {
 } from './types';
 
 export const TRAFFIC_DISTRICT_LABELS_TR: Record<string, string> = {
-  all: 'Tüm Pilotlar',
-  kadikoy: 'Kadıköy',
-  besiktas: 'Beşiktaş',
-  fatih: 'Fatih',
-  cankaya: 'Çankaya',
-  yenimahalle: 'Yenimahalle',
-  kecioren: 'Keçiören',
-  altindag: 'Altındağ',
-  mamak: 'Mamak',
-  etimesgut: 'Etimesgut',
-  sincan: 'Sincan',
-  golbasi: 'Gölbaşı',
+  ...ALL_DISTRICTS_TR,
+  all: 'Tüm İlçeler',
 };
+
+export function getTrafficDistrictLabelTr(slug?: string | null): string {
+  if (!slug || slug === 'all') return 'Tüm İlçeler';
+  return getDistrictNameTr(slug);
+}
 
 export const ROAD_CLASS_LABELS_TR: Record<TrafficRoadClass, string> = {
   highway: 'Otoyol / Çevre Yolu',

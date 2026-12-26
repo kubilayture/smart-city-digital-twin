@@ -1,3 +1,4 @@
+import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
 import type {
   EnergyEdgeStatus,
   EnergyEdgeType,
@@ -8,19 +9,25 @@ import type {
 } from './types';
 
 export const ENERGY_DISTRICT_LABELS_TR: Record<string, string> = {
-  all: 'Tüm Pilotlar',
-  kadikoy: 'Kadıköy',
-  besiktas: 'Beşiktaş',
-  fatih: 'Fatih',
-  cankaya: 'Çankaya',
-  yenimahalle: 'Yenimahalle',
-  kecioren: 'Keçiören',
-  altindag: 'Altındağ',
-  mamak: 'Mamak',
-  etimesgut: 'Etimesgut',
-  sincan: 'Sincan',
-  golbasi: 'Gölbaşı',
+  ...ALL_DISTRICTS_TR,
+  all: 'Tüm İlçeler',
 };
+
+export function getEnergyDistrictLabelTr(slug?: string | null): string {
+  if (!slug || slug === 'all') return 'Tüm İlçeler';
+  return getDistrictNameTr(slug);
+}
+
+/** Returns true if a substation/transformer name already mentions voltage in kV (e.g. "154kV TM"). */
+export function hasVoltageInName(name: string): boolean {
+  return /\b\d+(?:[.,]\d+)?\s*k\s*v\b/i.test(name || '');
+}
+
+/** Format energy node name + voltage without duplicating "154kV" when already present in the name. */
+export function formatEnergyNodeTitle(name: string, voltageKv?: number): string {
+  if (!voltageKv || hasVoltageInName(name)) return name;
+  return `${name} (${voltageKv} kV)`;
+}
 
 export const ENERGY_NODE_TYPE_LABELS_TR: Record<EnergyNodeType, string> = {
   main_substation: '154 kV Ana Trafo Merkezi',

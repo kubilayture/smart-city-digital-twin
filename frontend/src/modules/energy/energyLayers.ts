@@ -8,6 +8,7 @@ import {
 import { TripsLayer } from '@deck.gl/geo-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import type { Feature, Geometry } from 'geojson';
+import type { ViewportLod } from '../../lib/viewportLod';
 import type {
   AffectedEnergyFacility,
   EnergyEdge,
@@ -32,6 +33,14 @@ export interface EnergyTripDatum {
   width: number;
 }
 
+interface EnergyDynamicCacheEntry {
+  stressedEdges: (EnergyEdge & { _path3d: [number, number, number][] })[];
+  stressedNodes: EnergyNode[];
+  facilities: AffectedEnergyFacility[];
+}
+
+const energyDynamicCache = new WeakMap<EnergyNetworkResponse, EnergyDynamicCacheEntry>();
+
 function getEdgeElevation(edge: EnergyEdge): number {
   if (edge.edge_type === 'hv_line') return 22;
   if (edge.edge_type === 'backup_tie') return 16;
@@ -47,13 +56,13 @@ function getEdgeWidthMeters(edge: EnergyEdge): number {
 }
 
 function getEdgeColorRgb(edge: EnergyEdge): [number, number, number] {
-  if (edge.status === 'de_energized') return [220, 38, 38]; // dark crimson
-  if (edge.status === 'overload') return [245, 158, 11]; // amber-orange
-  if (edge.status === 'backup_transfer') return [34, 211, 238]; // electric cyan
-  if (edge.status === 'standby') return [100, 116, 139]; // subtle slate
-  if (edge.edge_type === 'hv_line') return [168, 85, 247]; // bright violet (#a855f7)
+  if (edge.status === 'de_energized') return [220, 38, 38];
+  if (edge.status === 'overload') return [245, 158, 11];
+  if (edge.status === 'backup_transfer') return [34, 211, 238];
+  if (edge.status === 'standby') return [100, 116, 139];
+  if (edge.edge_type === 'hv_line') return [168, 85, 247];
   if (edge.edge_type === 'backup_tie') return [56, 189, 248];
-  return [192, 132, 252]; // electric indigo/purple (#c084fc)
+  return [192, 132, 252];
 }
 
 function getNodeTowerElevation(node: EnergyNode): number {
@@ -86,19 +95,92 @@ function sanitizeCoords(coords?: [number, number][]): [number, number][] {
   return coords.filter((pt) => Array.isArray(pt) && isFiniteCoord(pt[0], pt[1]));
 }
 
+function getEnergyDynamicCached(network: EnergyNetworkResponse): EnergyDynamicCacheEntry {
+  let entry = energyDynamicCache.get(network);
+  if (!entry) {
+    const stressedEdges: (EnergyEdge & { _path3d: [number, number, number][] })[] = [];
+    for (const e of network.edges ?? []) {
+      if (e.status !== 'overload' && e.status !== 'de_energized') continue;
+      const clean = sanitizeCoords(e.coordinates);
+      if (clean.length < 2) continue;
+      const z = getEdgeElevation(e) + 1.4;
+      stressedEdges.push({
+        ...e,
+        _path3d: clean.map(([lng, lat]): [number, number, number] => [lng, lat, z]),
+      });
+    }
+
+    const stressedNodes = (network.nodes ?? []).filter(
+      (n) =>
+        isFiniteCoord(n.lng, n.lat) &&
+        (n.status === 'fault' || n.status === 'blackout' || n.status === 'overload'),
+    );
+
+    const facilities = (network.affected_facilities ?? []).filter((f) =>
+      isFiniteCoord(f.lng, f.lat),
+    );
+
+    entry = { stressedEdges, stressedNodes, facilities };
+    energyDynamicCache.set(network, entry);
+  }
+  return entry;
+}
+
+function getEnergyEdgePriority(edge: EnergyEdge): number {
+  if (edge.status === 'backup_transfer') return 4000;
+  if (edge.status === 'overload') return 3000;
+  if (edge.edge_type === 'hv_line') return 2000 + (edge.current_load_mw || 0);
+  return 1000 + (edge.current_load_mw || 0);
+}
+
 /**
  * Precomputes smooth 60 FPS GPU electric current pulses along energized
  * HV lines, MV feeders, and active cyan backup-transfer arcs.
- * De-energized & standby lines emit zero current pulses.
+ * Capped by viewport LOD (`80 / 450 / 1200`), prioritizing backup transfers & HV lines.
  */
 export function buildEnergyPowerTrips(
   edges: EnergyEdge[],
   loadTransfers: LoadTransferItem[],
   showBackupTies: boolean,
+  lod: ViewportLod = 2,
 ): EnergyTripDatum[] {
+  const maxTrips = lod === 0 ? 80 : lod === 1 ? 450 : 1200;
   const trips: EnergyTripDatum[] = [];
 
-  for (const edge of edges) {
+  // Emit critical cyan transfer pulses first so they never get truncated
+  if (showBackupTies && Array.isArray(loadTransfers)) {
+    for (let i = 0; i < loadTransfers.length; i += 1) {
+      if (trips.length >= maxTrips) break;
+      const tr = loadTransfers[i];
+      const clean = sanitizeCoords(tr.coordinates);
+      if (clean.length < 2) continue;
+      const path: [number, number, number][] = clean.map(([lng, lat]) => [lng, lat, 26]);
+      const { cumDist, totalDist } = buildPolylineCumDist(path);
+      if (totalDist <= 0) continue;
+
+      const duration = 22;
+      const spacing = lod === 0 ? 40 : 24;
+      for (let startT = -duration; startT < ENERGY_LOOP_LENGTH; startT += spacing) {
+        if (trips.length >= maxTrips) break;
+        const timestamps = cumDist.map((d) => startT + (d / totalDist) * duration);
+        trips.push({
+          id: `tr-${tr.from_node_id}-${tr.to_node_id}-${i}-${startT.toFixed(1)}`,
+          path,
+          timestamps,
+          color: [165, 243, 252],
+          width: 10.5,
+        });
+      }
+    }
+  }
+
+  const sortedEdges =
+    lod < 2
+      ? [...edges].sort((a, b) => getEnergyEdgePriority(b) - getEnergyEdgePriority(a))
+      : edges;
+
+  for (const edge of sortedEdges) {
+    if (trips.length >= maxTrips) break;
     if (edge.status === 'de_energized' || edge.status === 'standby') {
       continue;
     }
@@ -118,19 +200,21 @@ export function buildEnergyPowerTrips(
     const isHv = edge.edge_type === 'hv_line';
 
     const color: [number, number, number] = isTransfer
-      ? [103, 232, 249] // electric cyan current
+      ? [103, 232, 249]
       : isOverload
-        ? [253, 186, 116] // hot amber-orange surge
+        ? [253, 186, 116]
         : isHv
-          ? [233, 213, 255] // brilliant violet-white HV pulse
-          : [216, 180, 254]; // electric lavender MV pulse
+          ? [233, 213, 255]
+          : [216, 180, 254];
 
     const duration = isTransfer ? 20 : isOverload ? 18 : isHv ? 24 : 30;
-    const pulsesPerCycle = isTransfer ? 4 : isHv ? 4 : 3;
+    const pulsesPerCycle =
+      lod === 0 ? 2 : lod === 1 ? (isHv || isTransfer ? 3 : 2) : isTransfer || isHv ? 4 : 3;
     const spacing = ENERGY_LOOP_LENGTH / pulsesPerCycle;
     const width = Math.max(4, getEdgeWidthMeters(edge) * 0.65);
 
     for (let startT = -duration; startT < ENERGY_LOOP_LENGTH; startT += spacing) {
+      if (trips.length >= maxTrips) break;
       const timestamps = cumDist.map((d) => startT + (d / totalDist) * duration);
       trips.push({
         id: `${edge.id}-p-${startT.toFixed(1)}`,
@@ -139,31 +223,6 @@ export function buildEnergyPowerTrips(
         color,
         width,
       });
-    }
-  }
-
-  // Dedicated high-intensity cyan transfer pulses for explicit load_transfers
-  if (showBackupTies && Array.isArray(loadTransfers)) {
-    for (let i = 0; i < loadTransfers.length; i += 1) {
-      const tr = loadTransfers[i];
-      const clean = sanitizeCoords(tr.coordinates);
-      if (clean.length < 2) continue;
-      const path: [number, number, number][] = clean.map(([lng, lat]) => [lng, lat, 26]);
-      const { cumDist, totalDist } = buildPolylineCumDist(path);
-      if (totalDist <= 0) continue;
-
-      const duration = 22;
-      const spacing = 24;
-      for (let startT = -duration; startT < ENERGY_LOOP_LENGTH; startT += spacing) {
-        const timestamps = cumDist.map((d) => startT + (d / totalDist) * duration);
-        trips.push({
-          id: `tr-${tr.from_node_id}-${tr.to_node_id}-${i}-${startT.toFixed(1)}`,
-          path,
-          timestamps,
-          color: [165, 243, 252],
-          width: 10.5,
-        });
-      }
     }
   }
 
@@ -179,6 +238,7 @@ export interface EnergyStaticLayerParams {
   network?: EnergyNetworkResponse;
   selectedNodeId: string | null;
   showBackupTies: boolean;
+  lod?: ViewportLod;
   callbacks: EnergyLayerCallbacks;
 }
 
@@ -190,12 +250,13 @@ export interface EnergyStaticLayerBundle {
 
 /**
  * Builds stable GPU layers for Energy mode (rebuilt only when network data,
- * toggles, or substation selection changes — never inside the 60 FPS loop).
+ * LOD, toggles, or substation selection changes — never inside the 60 FPS loop).
  */
 export function buildEnergyStaticLayers({
   network,
   selectedNodeId,
   showBackupTies,
+  lod = 2,
   callbacks,
 }: EnergyStaticLayerParams): EnergyStaticLayerBundle {
   const lineLayers: Layer[] = [];
@@ -479,48 +540,66 @@ export function buildEnergyStaticLayers({
       }),
     );
 
-    // Floating labels on 154 kV substations, non-normal transformers, and selected node
-    const labeledNodes = nodes.filter(
-      (n) =>
-        n.node_type === 'main_substation' ||
-        n.status !== 'normal' ||
-        n.id === selectedNodeId,
-    );
+    // LOD-aware label decluttering
+    const isCriticalEnergy = (n: EnergyNode) =>
+      n.status !== 'normal' || n.id === selectedNodeId;
 
-    overLayers.push(
-      new TextLayer<EnergyNode>({
-        id: 'energy-nodes-labels',
-        data: labeledNodes,
-        pickable: false,
-        getPosition: (n) => [n.lng, n.lat, getNodeTowerElevation(n) + 46],
-        getText: (n) => {
-          const kv = `${n.voltage_kv}kV`;
-          if (n.status === 'fault') return `[ARIZA] ${n.name}`;
-          if (n.status === 'blackout') return `[KESİNTİ] ${n.name}`;
-          if (n.status === 'overload') {
-            return `[AŞIRI YÜK %${Math.round(n.utilization_pct)}] ${n.name}`;
-          }
-          if (n.status === 'backup_powered') return `[YEDEK FİDER] ${n.name}`;
-          return `${n.name} (${kv})`;
-        },
-        getSize: 11,
-        sizeUnits: 'pixels',
-        getPixelOffset: [0, -14],
-        getColor: (n) => {
-          if (n.status === 'fault' || n.status === 'blackout') return [254, 202, 202, 255];
-          if (n.status === 'overload') return [254, 240, 138, 255];
-          if (n.status === 'backup_powered') return [165, 243, 252, 255];
-          if (n.id === selectedNodeId) return [255, 255, 255, 255];
-          return [233, 213, 255, 240];
-        },
-        outlineColor: [10, 6, 24, 245],
-        outlineWidth: 3.5,
-        fontFamily: 'Inter, sans-serif',
-        fontWeight: 700,
-        billboard: true,
-        characterSet: 'auto',
-      }),
-    );
+    let labeledNodes: EnergyNode[];
+    if (lod === 0) {
+      labeledNodes = nodes.filter(isCriticalEnergy).slice(0, 20);
+    } else if (lod === 1) {
+      labeledNodes = nodes
+        .filter((n) => isCriticalEnergy(n) || n.node_type === 'main_substation')
+        .sort((a, b) => {
+          const diff = Number(isCriticalEnergy(b)) - Number(isCriticalEnergy(a));
+          return diff !== 0 ? diff : (b.current_load_mw || 0) - (a.current_load_mw || 0);
+        })
+        .slice(0, 50);
+    } else {
+      labeledNodes = nodes.filter(
+        (n) =>
+          n.node_type === 'main_substation' ||
+          n.status !== 'normal' ||
+          n.id === selectedNodeId,
+      );
+    }
+
+    if (labeledNodes.length > 0) {
+      overLayers.push(
+        new TextLayer<EnergyNode>({
+          id: 'energy-nodes-labels',
+          data: labeledNodes,
+          pickable: false,
+          getPosition: (n) => [n.lng, n.lat, getNodeTowerElevation(n) + 46],
+          getText: (n) => {
+            const kv = `${n.voltage_kv}kV`;
+            if (n.status === 'fault') return `[ARIZA] ${n.name}`;
+            if (n.status === 'blackout') return `[KESİNTİ] ${n.name}`;
+            if (n.status === 'overload') {
+              return `[AŞIRI YÜK %${Math.round(n.utilization_pct)}] ${n.name}`;
+            }
+            if (n.status === 'backup_powered') return `[YEDEK FİDER] ${n.name}`;
+            return `${n.name} (${kv})`;
+          },
+          getSize: 11,
+          sizeUnits: 'pixels',
+          getPixelOffset: [0, -14],
+          getColor: (n) => {
+            if (n.status === 'fault' || n.status === 'blackout') return [254, 202, 202, 255];
+            if (n.status === 'overload') return [254, 240, 138, 255];
+            if (n.status === 'backup_powered') return [165, 243, 252, 255];
+            if (n.id === selectedNodeId) return [255, 255, 255, 255];
+            return [233, 213, 255, 240];
+          },
+          outlineColor: [10, 6, 24, 245],
+          outlineWidth: 3.5,
+          fontFamily: 'Inter, sans-serif',
+          fontWeight: 700,
+          billboard: true,
+          characterSet: 'auto',
+        }),
+      );
+    }
   }
 
   // 4. Affected Critical Facilities (Hospitals with [JENERATÖR] & Schools)
@@ -539,7 +618,7 @@ export function buildEnergyStaticLayers({
         getPosition: (f) => [f.lng, f.lat, 32],
         getRadius: 28,
         getFillColor: (f) => {
-          if (f.generator_active) return [16, 185, 129, 255]; // emerald generator active
+          if (f.generator_active) return [16, 185, 129, 255];
           if (f.impact_level === 'blackout' || f.impact_level === 'fault') {
             return [239, 68, 68, 255];
           }
@@ -556,10 +635,13 @@ export function buildEnergyStaticLayers({
       }),
     );
 
+    const labeledFacilities =
+      lod === 0 ? facilities.slice(0, 12) : lod === 1 ? facilities.slice(0, 30) : facilities;
+
     overLayers.push(
       new TextLayer<AffectedEnergyFacility>({
         id: 'energy-affected-facilities-labels',
-        data: facilities,
+        data: labeledFacilities,
         pickable: false,
         getPosition: (f) => [f.lng, f.lat, 52],
         getText: (f) => {
@@ -598,6 +680,7 @@ export interface EnergyDynamicLayerParams {
   showPowerFlow: boolean;
   currentTime: number; // 0..ENERGY_LOOP_LENGTH
   pulse: number; // 0..1 sine wave
+  lod?: ViewportLod;
 }
 
 export interface EnergyDynamicLayerBundle {
@@ -609,8 +692,9 @@ export interface EnergyDynamicLayerBundle {
 }
 
 /**
- * Lightweight per-frame GPU layers updated at 60 FPS inside rAF
- * with zero React re-renders.
+ * Zero-allocation per-frame GPU layers updated at 60 FPS inside rAF.
+ * Uses WeakMap-cached arrays and GPU shader uniforms (`elevationScale`, `widthScale`,
+ * `radiusScale`, `opacity`) instead of CPU `updateTriggers` buffer rebuilds.
  */
 export function buildEnergyDynamicLayers({
   network,
@@ -625,6 +709,8 @@ export function buildEnergyDynamicLayers({
   let nodeFaultPulseLayer: Layer | null = null;
   let facilityPulseLayer: Layer | null = null;
 
+  const cached = network ? getEnergyDynamicCached(network) : null;
+
   // 1. Pulsing Blackout / Overload / Backup-Powered Neighborhood Impact Polygons
   const geojson = network?.affected_neighborhood_geojson;
   if (geojson && Array.isArray(geojson.features) && geojson.features.length > 0) {
@@ -636,50 +722,38 @@ export function buildEnergyDynamicLayers({
       filled: true,
       extruded: true,
       wireframe: false,
+      lineJointRounded: true,
+      lineCapRounded: true,
+      lineMiterLimit: 2,
       lineWidthMinPixels: 2,
       lineWidthMaxPixels: 4,
+      elevationScale: 0.8 + pulse * 0.48,
+      opacity: 0.58 + pulse * 0.42,
       getElevation: (f: Feature<Geometry, Record<string, unknown>>) => {
         const lvl = String(f.properties?.impact_level ?? 'overload');
-        if (lvl === 'blackout') return 26 + pulse * 12;
-        if (lvl === 'overload') return 16 + pulse * 8;
-        return 10 + pulse * 5;
+        if (lvl === 'blackout') return 30;
+        if (lvl === 'overload') return 20;
+        return 12;
       },
       getFillColor: (f: Feature<Geometry, Record<string, unknown>>) => {
         const lvl = String(f.properties?.impact_level ?? 'overload');
-        if (lvl === 'blackout') {
-          return [185, 28, 28, Math.round(78 + pulse * 62)]; // pulsing dark-red blackout
-        }
-        if (lvl === 'backup_powered') {
-          return [34, 211, 238, Math.round(36 + pulse * 36)]; // cyan-tinted backup
-        }
-        return [245, 158, 11, Math.round(48 + pulse * 48)]; // amber overload
+        if (lvl === 'blackout') return [185, 28, 28, 130];
+        if (lvl === 'backup_powered') return [34, 211, 238, 68];
+        return [245, 158, 11, 92];
       },
       getLineColor: (f: Feature<Geometry, Record<string, unknown>>) => {
         const lvl = String(f.properties?.impact_level ?? 'overload');
-        if (lvl === 'blackout') {
-          return [252, 165, 165, Math.round(195 + pulse * 60)];
-        }
-        if (lvl === 'backup_powered') {
-          return [103, 232, 249, Math.round(170 + pulse * 70)];
-        }
-        return [253, 224, 71, Math.round(180 + pulse * 70)];
-      },
-      updateTriggers: {
-        getElevation: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
+        if (lvl === 'blackout') return [252, 165, 165, 245];
+        if (lvl === 'backup_powered') return [103, 232, 249, 235];
+        return [253, 224, 71, 240];
       },
     });
   }
 
-  // 2. Pulsing Halo on Overloaded & De-Energized Lines
-  const stressedEdges = (network?.edges ?? []).filter(
-    (e) =>
-      (e.status === 'overload' || e.status === 'de_energized') &&
-      sanitizeCoords(e.coordinates).length >= 2,
-  );
-  if (stressedEdges.length > 0) {
-    overloadPulseLayer = new PathLayer<EnergyEdge>({
+  // 2. Pulsing Halo on Overloaded & De-Energized Lines (GPU uniform widthScale + opacity)
+  const stressedEdges = cached?.stressedEdges;
+  if (stressedEdges && stressedEdges.length > 0) {
+    overloadPulseLayer = new PathLayer<EnergyEdge & { _path3d: [number, number, number][] }>({
       id: 'energy-overload-pulse',
       data: stressedEdges,
       pickable: false,
@@ -688,21 +762,12 @@ export function buildEnergyDynamicLayers({
       widthUnits: 'meters',
       widthMinPixels: 7,
       widthMaxPixels: 28,
-      getPath: (e) => {
-        const z = getEdgeElevation(e) + 1.4;
-        return sanitizeCoords(e.coordinates).map(
-          ([lng, lat]): [number, number, number] => [lng, lat, z],
-        );
-      },
-      getWidth: (e) => getEdgeWidthMeters(e) * (2.2 + pulse * 1.7),
+      widthScale: 0.88 + pulse * 0.78,
+      opacity: 0.42 + pulse * 0.58,
+      getPath: (e) => e._path3d,
+      getWidth: (e) => getEdgeWidthMeters(e) * 2.5,
       getColor: (e) =>
-        e.status === 'de_energized'
-          ? [239, 68, 68, Math.round(75 + pulse * 125)]
-          : [245, 158, 11, Math.round(95 + pulse * 135)],
-      updateTriggers: {
-        getWidth: [pulse],
-        getColor: [pulse],
-      },
+        e.status === 'de_energized' ? [239, 68, 68, 210] : [245, 158, 11, 220],
     });
   }
 
@@ -727,13 +792,9 @@ export function buildEnergyDynamicLayers({
     });
   }
 
-  // 4. Pulsing Rings Around Faulted / Blackout / Overloaded Substations
-  const stressedNodes = (network?.nodes ?? []).filter(
-    (n) =>
-      isFiniteCoord(n.lng, n.lat) &&
-      (n.status === 'fault' || n.status === 'blackout' || n.status === 'overload'),
-  );
-  if (stressedNodes.length > 0) {
+  // 4. Pulsing Rings Around Faulted / Blackout / Overloaded Substations (GPU uniforms)
+  const stressedNodes = cached?.stressedNodes;
+  if (stressedNodes && stressedNodes.length > 0) {
     nodeFaultPulseLayer = new ScatterplotLayer<EnergyNode>({
       id: 'energy-nodes-fault-pulse',
       data: stressedNodes,
@@ -744,32 +805,20 @@ export function buildEnergyDynamicLayers({
       radiusMinPixels: 14,
       radiusMaxPixels: 54,
       lineWidthMinPixels: 2.2,
+      radiusScale: 0.72 + pulse * 0.92,
+      opacity: 0.28 + (1 - pulse) * 0.72,
       getPosition: (n) => [n.lng, n.lat, 24],
-      getRadius: (n) => {
-        const base = n.node_type === 'main_substation' ? 115 : 72;
-        return base + pulse * 95;
-      },
+      getRadius: (n) => (n.node_type === 'main_substation' ? 145 : 95),
       getFillColor: (n) =>
-        n.status === 'overload'
-          ? [245, 158, 11, Math.round(85 * (1 - pulse * 0.72))]
-          : [239, 68, 68, Math.round(105 * (1 - pulse * 0.72))],
+        n.status === 'overload' ? [245, 158, 11, 88] : [239, 68, 68, 108],
       getLineColor: (n) =>
-        n.status === 'overload'
-          ? [253, 224, 71, Math.round(235 * (1 - pulse * 0.55))]
-          : [252, 165, 165, Math.round(245 * (1 - pulse * 0.55))],
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
-      },
+        n.status === 'overload' ? [253, 224, 71, 238] : [252, 165, 165, 245],
     });
   }
 
-  // 5. Pulsing Beacon Rings on Affected Hospitals & Schools
-  const facilities = (network?.affected_facilities ?? []).filter((f) =>
-    isFiniteCoord(f.lng, f.lat),
-  );
-  if (facilities.length > 0) {
+  // 5. Pulsing Beacon Rings on Affected Hospitals & Schools (GPU uniforms)
+  const facilities = cached?.facilities;
+  if (facilities && facilities.length > 0) {
     facilityPulseLayer = new ScatterplotLayer<AffectedEnergyFacility>({
       id: 'energy-affected-facilities-pulse',
       data: facilities,
@@ -780,30 +829,23 @@ export function buildEnergyDynamicLayers({
       radiusMinPixels: 10,
       radiusMaxPixels: 38,
       lineWidthMinPixels: 2,
+      radiusScale: 0.7 + pulse * 0.96,
+      opacity: 0.3 + (1 - pulse) * 0.7,
       getPosition: (f) => [f.lng, f.lat, 30],
-      getRadius: 42 + pulse * 58,
+      getRadius: 62,
       getFillColor: (f) => {
-        if (f.generator_active) {
-          return [16, 185, 129, Math.round(85 * (1 - pulse * 0.7))];
-        }
+        if (f.generator_active) return [16, 185, 129, 88];
         if (f.impact_level === 'blackout' || f.impact_level === 'fault') {
-          return [239, 68, 68, Math.round(95 * (1 - pulse * 0.7))];
+          return [239, 68, 68, 98];
         }
-        return [245, 158, 11, Math.round(80 * (1 - pulse * 0.7))];
+        return [245, 158, 11, 84];
       },
       getLineColor: (f) => {
-        if (f.generator_active) {
-          return [110, 231, 183, Math.round(235 * (1 - pulse * 0.5))];
-        }
+        if (f.generator_active) return [110, 231, 183, 235];
         if (f.impact_level === 'blackout' || f.impact_level === 'fault') {
-          return [252, 165, 165, Math.round(235 * (1 - pulse * 0.5))];
+          return [252, 165, 165, 238];
         }
-        return [253, 224, 71, Math.round(220 * (1 - pulse * 0.5))];
-      },
-      updateTriggers: {
-        getRadius: [pulse],
-        getFillColor: [pulse],
-        getLineColor: [pulse],
+        return [253, 224, 71, 225];
       },
     });
   }

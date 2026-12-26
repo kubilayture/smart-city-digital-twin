@@ -3,6 +3,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCommandStore } from '../store/useCommandStore';
 import type { AlertItem, SimStatePayload } from '../types';
 
+const LOCAL_MUTATION_SUPPRESS_MS = 800;
+const localMutationTsByDomain = new Map<string, number>();
+
+/**
+ * Record timestamp of a local simulation mutation so incoming WS `sim.state` echoes
+ * within 800ms do not trigger redundant full-network query refetches.
+ */
+export function markLocalSimMutation(domain: string): void {
+  if (!domain) return;
+  localMutationTsByDomain.set(domain.toLowerCase(), Date.now());
+}
+
 function getWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
   const path = import.meta.env.VITE_WS_PATH || '/ws/live';
@@ -94,8 +106,18 @@ export function useLiveWebSocket(): void {
               const simPayload = payload as SimStatePayload;
               current.setSimState(simPayload);
               const simDomain = String(simPayload.domain ?? raw.domain ?? '').toLowerCase();
-              // Always keep cross-module cascade status in sync when any domain changes
+
+              // Skip redundant query invalidations when this frame echoes a local mutation within 800ms
+              const now = Date.now();
+              const lastLocalTs = simDomain ? (localMutationTsByDomain.get(simDomain) ?? 0) : 0;
+              const isLocalEcho = Boolean(simDomain) && now - lastLocalTs <= LOCAL_MUTATION_SUPPRESS_MS;
+
+              // Keep cross-module cascade status in sync when any domain changes
               queryClient.invalidateQueries({ queryKey: ['cascade-status'] });
+              if (isLocalEcho) {
+                break;
+              }
+
               if (simDomain === 'crisis') {
                 queryClient.invalidateQueries({ queryKey: ['water-network'] });
                 queryClient.invalidateQueries({ queryKey: ['water-dams'] });

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import desc, func, select, text
+from sqlalchemy import case, desc, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.services.overview_service import resolve_live_modules
@@ -16,6 +17,40 @@ from app.core.models import Alert, District, Scenario
 from app.core.redis_ws import get_redis, ws_manager
 
 router = APIRouter(tags=["system"])
+
+# 10-second per-city in-memory cache for overview district & alert totals
+TOTALS_CACHE_TTL_SEC = 10.0
+_totals_cache: dict[str, tuple[float, dict[str, int]]] = {}
+
+
+async def _get_city_totals_cached(city_slug: str, db: AsyncSession) -> dict[str, int]:
+    """Fetch district, pilot district, and active alert counts in 1 SQL query with 10s TTL."""
+    now_mono = time.monotonic()
+    cached = _totals_cache.get(city_slug)
+    if cached is not None and (now_mono - cached[0]) <= TOTALS_CACHE_TTL_SEC:
+        return dict(cached[1])
+
+    alerts_subq = (
+        select(func.count(Alert.id))
+        .where(Alert.city_slug == city_slug, Alert.acknowledged.is_(False))
+        .scalar_subquery()
+    )
+    totals_stmt = select(
+        func.count(District.id).label("districts"),
+        func.coalesce(
+            func.sum(case((District.is_pilot.is_(True), 1), else_=0)), 0
+        ).label("pilot_districts"),
+        func.coalesce(alerts_subq, 0).label("active_alerts"),
+    ).where(District.city_slug == city_slug)
+
+    row = (await db.execute(totals_stmt)).first()
+    totals = {
+        "districts": int(row.districts or 0) if row else 0,
+        "pilot_districts": int(row.pilot_districts or 0) if row else 0,
+        "active_alerts": int(row.active_alerts or 0) if row else 0,
+    }
+    _totals_cache[city_slug] = (now_mono, totals)
+    return dict(totals)
 
 
 @router.get("/cities")
@@ -89,25 +124,7 @@ async def get_overview_kpis(
     city_slug = city_registry.normalize_slug(city)
     pack = city_registry.get(city_slug)
 
-    total_districts = int(
-        await db.scalar(select(func.count(District.id)).where(District.city_slug == city_slug)) or 0
-    )
-    pilot_districts = int(
-        await db.scalar(
-            select(func.count(District.id)).where(
-                District.city_slug == city_slug, District.is_pilot.is_(True)
-            )
-        )
-        or 0
-    )
-    active_alerts = int(
-        await db.scalar(
-            select(func.count(Alert.id)).where(
-                Alert.city_slug == city_slug, Alert.acknowledged.is_(False)
-            )
-        )
-        or 0
-    )
+    totals = await _get_city_totals_cached(city_slug, db)
 
     active_scenario_row = await db.scalar(
         select(Scenario)
@@ -132,9 +149,5 @@ async def get_overview_kpis(
         "city_slug": city_slug,
         "active_scenario": active_scenario,
         "modules": modules,
-        "totals": {
-            "districts": total_districts,
-            "pilot_districts": pilot_districts,
-            "active_alerts": active_alerts,
-        },
+        "totals": totals,
     }

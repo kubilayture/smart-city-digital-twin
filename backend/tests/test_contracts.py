@@ -187,6 +187,64 @@ class DigitalTwinContractTests(unittest.TestCase):
         self.assertLess(loss_when_isolated, loss_when_open)
         _post("/water/simulate/reset", {"city": "ankara"})
 
+    def test_phase2_istanbul_39_district_coverage_and_lod_culling(self) -> None:
+        # 1. Verify ALL 39 Istanbul districts have coverage across Water, Traffic, Energy, Health, Education
+        for ep, key in (
+            ("/water/network?city=istanbul&lod=2", "nodes"),
+            ("/traffic/network?city=istanbul&lod=2", "edges"),
+            ("/energy/network?city=istanbul&lod=2", "nodes"),
+            ("/health/network?city=istanbul&lod=2", "facilities"),
+            ("/education/network?city=istanbul&lod=2", "facilities"),
+        ):
+            payload = _get(ep)
+            covered = {
+                item.get("district_slug")
+                for item in payload.get(key, [])
+                if item.get("district_slug")
+            }
+            self.assertEqual(len(covered), 39, f"Expected 39 districts in {ep}, got {len(covered)}")
+
+        # 2. Verify non-pilot district filter works cleanly (e.g. Esenyurt)
+        esenyurt_nh = _get("/geo/neighborhoods?city=istanbul&district=esenyurt&lod=2")
+        self.assertGreaterEqual(len(esenyurt_nh["features"]), 3)
+        esenyurt_w = _get("/water/network?city=istanbul&district=esenyurt&lod=2")
+        self.assertGreater(len(esenyurt_w["nodes"]), 4)
+        self.assertGreater(len(esenyurt_w["edges"]), 4)
+
+        # 3. Verify Game-Engine LOD 0 + BBox spatial culling shrinks payload while preserving summary
+        w_lod2 = _get("/water/network?city=istanbul&lod=2")
+        w_lod0 = _get("/water/network?city=istanbul&lod=0")
+        w_bbox = _get("/water/network?city=istanbul&lod=2&bbox=29.00,40.95,29.10,41.02")
+        self.assertGreater(w_lod0["meta"]["culled_ratio_pct"], 50.0)
+        self.assertGreater(w_bbox["meta"]["culled_ratio_pct"], 80.0)
+        self.assertEqual(w_lod2["summary"]["total_valves"], w_lod0["summary"]["total_valves"])
+
+        # 4. Verify 3-tier GeoJSON LOD progression (lod0 < lod1 < lod2 size)
+        def _raw_len(path: str) -> int:
+            with urllib.request.urlopen(f"{BASE}{path}", timeout=10) as r:
+                return len(r.read())
+
+        l0, l1, l2 = (
+            _raw_len("/geo/districts?city=istanbul&lod=0"),
+            _raw_len("/geo/districts?city=istanbul&lod=1"),
+            _raw_len("/geo/districts?city=istanbul&lod=2"),
+        )
+        self.assertLess(l0, l1)
+        self.assertLess(l1, l2)
+
+        # 5. Verify 4D Time-Machine returns 24 distinct chronological timestamps
+        tl = _get("/telemetry/timeline?city=istanbul&hours=24")
+        self.assertEqual(len(tl["frames"]), 24)
+        times = [f["time"] for f in tl["frames"]]
+        self.assertEqual(len(set(times)), 24)
+        self.assertEqual(times, sorted(times))
+
+        # 6. Verify 6 Istanbul Cascade presets (including 2 new 39-district presets)
+        presets = _get("/cascade/presets?city=istanbul")["presets"]
+        preset_ids = {p["id"] for p in presets}
+        self.assertIn("marmara_72_full_istanbul_drill", preset_ids)
+        self.assertIn("ikitelli_europe_backbone_cascade", preset_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

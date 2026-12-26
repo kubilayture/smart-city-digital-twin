@@ -22,6 +22,7 @@ import math
 import time
 from typing import Any
 
+from shapely import STRtree
 from shapely.geometry import Point, Polygon, shape
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.city_pool import CityEnginePool
 from app.core.models import District, Facility, Neighborhood
 from app.core.redis_ws import get_redis
+from app.core.state_cache import StateCacheMixin
 
 try:
     from app.modules.traffic.engine import traffic_engine as _traffic_engine
@@ -82,7 +84,7 @@ MAX_DIVERSION_DISTANCE_KM = 15.0
 OVERFLOW_TRIGGER_RATIO = 0.96
 OVERFLOW_TARGET_RATIO = 0.95
 RECEIVER_MAX_OCCUPANCY_RATIO = 0.92
-ISOCHRONE_VERTICES = 24
+ISOCHRONE_VERTICES = 64
 ISOCHRONE_BANDS_MIN = (15, 10, 5)  # Outer -> inner for clean map layering
 
 ISOCHRONE_STYLE: dict[int, dict[str, Any]] = {
@@ -206,7 +208,7 @@ def _classify_er_status(er_occupancy_pct: float, is_diverting: bool) -> str:
     return "normal"
 
 
-class HealthSimulationEngine:
+class HealthSimulationEngine(StateCacheMixin):
     """Fast in-memory Health Digital Twin, Ambulance Isochrone & ER Diversion Engine."""
 
     def __init__(self, city_slug: str = DEFAULT_CITY_SLUG) -> None:
@@ -216,21 +218,66 @@ class HealthSimulationEngine:
         self.neighborhoods: list[dict[str, Any]] = []
         self.districts: dict[str, dict[str, Any]] = {}
 
+        # Shapely STRtree spatial indexes for O(log N) isochrone & location queries
+        self._nh_tree: STRtree | None = None
+        self._districts_list: list[dict[str, Any]] = []
+        self._district_tree: STRtree | None = None
+        self._non_nh_districts_list: list[dict[str, Any]] = []
+        self._non_nh_district_tree: STRtree | None = None
+
         # Mutable simulation state (synced to Redis)
         self.surge_patients: dict[str, int] = {}
         self.active_isochrone_origin: dict[str, Any] | None = None
 
+        # Version-keyed cache state
+        self._state_version: int = 0
+        self._cached_dep_key: tuple[int, ...] | None = None
+        self._cached_full_state: dict[str, Any] | None = None
+        self._cached_district_dep_key: tuple[int, ...] | None = None
+        self._cached_district_views: dict[str, dict[str, Any]] = {}
+
         self._initialized: bool = False
         self._init_lock = asyncio.Lock()
 
+    def bump_state_version(self) -> int:
+        self._cached_district_views.clear()
+        self._cached_district_dep_key = None
+        return super().bump_state_version()
+
     @property
     def valid_districts(self) -> tuple[str, ...]:
+        if self.districts:
+            return ("all", *sorted(self.districts.keys()))
         pack = city_registry.get(self.city_slug)
         return ("all", *[p.slug for p in pack.pilots])
 
     @property
     def is_initialized(self) -> bool:
         return self._initialized
+
+    def _rebuild_spatial_indexes(self) -> None:
+        """Build O(log N) Shapely STRtree spatial indexes for neighborhoods & districts."""
+        if self.neighborhoods:
+            self._nh_tree = STRtree([nh["polygon"] for nh in self.neighborhoods])
+        else:
+            self._nh_tree = None
+
+        self._districts_list = list(self.districts.values())
+        if self._districts_list:
+            self._district_tree = STRtree([d["polygon"] for d in self._districts_list])
+        else:
+            self._district_tree = None
+
+        covered_nh_districts = {nh["district_slug"] for nh in self.neighborhoods}
+        self._non_nh_districts_list = [
+            d for slug, d in self.districts.items() if slug not in covered_nh_districts
+        ]
+        if self._non_nh_districts_list:
+            self._non_nh_district_tree = STRtree(
+                [d["polygon"] for d in self._non_nh_districts_list]
+            )
+        else:
+            self._non_nh_district_tree = None
 
     async def initialize(self, session: AsyncSession, force: bool = False) -> None:
         """Load health facilities, neighborhoods, and districts from PostGIS & restore Redis state."""
@@ -240,7 +287,7 @@ class HealthSimulationEngine:
 
             t0 = time.perf_counter()
 
-            # 1. Load districts (with geometry for citywide population overlap & side lookup)
+            # 1. Load ALL city districts using simplified LOD1 geometry when available
             d_stmt = select(
                 District.id,
                 District.slug,
@@ -250,13 +297,15 @@ class HealthSimulationEngine:
                 District.is_pilot,
                 District.center_lng,
                 District.center_lat,
-                func.ST_AsGeoJSON(District.geom).label("geojson"),
+                func.ST_AsGeoJSON(func.coalesce(District.geom_lod1, District.geom)).label("geojson"),
             ).where(District.city_slug == self.city_slug)
             d_rows = (await session.execute(d_stmt)).all()
             districts_by_id: dict[int, dict[str, Any]] = {}
             districts_by_slug: dict[str, dict[str, Any]] = {}
             for row in d_rows:
                 poly = shape(json.loads(row.geojson))
+                if not poly.is_valid:
+                    poly = poly.buffer(0)
                 entry = {
                     "id": int(row.id),
                     "slug": str(row.slug),
@@ -272,7 +321,7 @@ class HealthSimulationEngine:
                 districts_by_id[entry["id"]] = entry
                 districts_by_slug[entry["slug"]] = entry
 
-            # 2. Load pilot neighborhoods for high-resolution isochrone population coverage
+            # 2. Load ALL city neighborhoods using simplified LOD1 geometry for fast STRtree overlap
             n_stmt = select(
                 Neighborhood.id,
                 Neighborhood.district_id,
@@ -280,13 +329,15 @@ class HealthSimulationEngine:
                 Neighborhood.population,
                 Neighborhood.center_lng,
                 Neighborhood.center_lat,
-                func.ST_AsGeoJSON(Neighborhood.geom).label("geojson"),
+                func.ST_AsGeoJSON(func.coalesce(Neighborhood.geom_lod1, Neighborhood.geom)).label("geojson"),
             ).where(Neighborhood.city_slug == self.city_slug)
             n_rows = (await session.execute(n_stmt)).all()
             neighborhoods_list: list[dict[str, Any]] = []
             for row in n_rows:
                 d_info = districts_by_id.get(int(row.district_id))
                 poly = shape(json.loads(row.geojson))
+                if not poly.is_valid:
+                    poly = poly.buffer(0)
                 neighborhoods_list.append(
                     {
                         "id": int(row.id),
@@ -363,6 +414,7 @@ class HealthSimulationEngine:
 
             self.districts = districts_by_slug
             self.neighborhoods = neighborhoods_list
+            self._rebuild_spatial_indexes()
             self.facilities = facilities_map
             self.surge_patients = {}
             self.active_isochrone_origin = None
@@ -370,9 +422,10 @@ class HealthSimulationEngine:
             await self._load_or_sync_redis_state()
 
             self._initialized = True
+            self.bump_state_version()
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             logger.info(
-                "HealthSimulationEngine initialized in %.1fms (%d facilities, %d neighborhoods, %d districts).",
+                "HealthSimulationEngine initialized in %.1fms (%d facilities, %d neighborhoods, %d districts, STRtree ready).",
                 elapsed_ms,
                 len(self.facilities),
                 len(self.neighborhoods),
@@ -408,6 +461,7 @@ class HealthSimulationEngine:
                             "origin_name": str(saved_iso.get("origin_name") or "112 Olay Noktası"),
                             "district_slug": str(saved_iso.get("district_slug") or "all"),
                         }
+                self.bump_state_version()
                 return
         except Exception as exc:
             logger.debug("Could not read health sim state from Redis: %s", exc)
@@ -435,6 +489,7 @@ class HealthSimulationEngine:
             self.surge_patients.pop(hospital_id, None)
         else:
             self.surge_patients[hospital_id] = clamped
+        self.bump_state_version()
         return clamped
 
     def set_isochrone_origin(
@@ -452,6 +507,7 @@ class HealthSimulationEngine:
             "district_slug": resolved_district,
         }
         self.active_isochrone_origin = origin
+        self.bump_state_version()
         return origin
 
     def reset_state(self, district: str | None = None) -> None:
@@ -464,41 +520,62 @@ class HealthSimulationEngine:
                 if fac is None or fac["district_slug"] == target:
                     self.surge_patients.pop(fid, None)
         self.active_isochrone_origin = None
+        self.bump_state_version()
 
     def _resolve_location_context(
         self, lng: float, lat: float, preferred_district: str | None = None
     ) -> tuple[str, str]:
-        """Resolve `(district_slug, default_origin_name)` from spatial containment or nearest centroid."""
+        """Resolve `(district_slug, default_origin_name)` via O(log N) STRtree spatial lookup."""
         pt = Point(lng, lat)
 
-        # Check exact pilot neighborhood containment first
-        for nh in self.neighborhoods:
-            poly = nh.get("polygon")
-            if poly is not None and poly.covers(pt):
-                d_label = nh.get("district_name") or DISTRICT_DISPLAY_NAMES.get(nh["district_slug"], "")
-                return nh["district_slug"], f"{nh['name']} ({d_label})"
+        # 1. Exact neighborhood containment via STRtree
+        if self._nh_tree is not None:
+            for idx in self._nh_tree.query(pt, predicate="intersects"):
+                nh = self.neighborhoods[int(idx)]
+                poly = nh.get("polygon")
+                if poly is not None and poly.covers(pt):
+                    d_label = nh.get("district_name") or self.districts.get(
+                        nh["district_slug"], {}
+                    ).get("name") or DISTRICT_DISPLAY_NAMES.get(nh["district_slug"], "")
+                    return nh["district_slug"], f"{nh['name']} ({d_label})"
+        else:
+            for nh in self.neighborhoods:
+                poly = nh.get("polygon")
+                if poly is not None and poly.covers(pt):
+                    d_label = nh.get("district_name") or DISTRICT_DISPLAY_NAMES.get(nh["district_slug"], "")
+                    return nh["district_slug"], f"{nh['name']} ({d_label})"
 
-        # Check exact district containment
-        for slug, d_info in self.districts.items():
-            poly = d_info.get("polygon")
-            if poly is not None and poly.covers(pt):
-                return slug, f"{d_info['name']} 112 Noktası"
+        # 2. Exact district containment via STRtree
+        if self._district_tree is not None:
+            for idx in self._district_tree.query(pt, predicate="intersects"):
+                d_info = self._districts_list[int(idx)]
+                poly = d_info.get("polygon")
+                if poly is not None and poly.covers(pt):
+                    return d_info["slug"], f"{d_info['name']} 112 Noktası"
+        else:
+            for slug, d_info in self.districts.items():
+                poly = d_info.get("polygon")
+                if poly is not None and poly.covers(pt):
+                    return slug, f"{d_info['name']} 112 Noktası"
 
-        # Nearest pilot neighborhood within 2.5 km
+        # 3. Nearest neighborhood within 2.5 km
         if self.neighborhoods:
             nearest_nh = min(
                 self.neighborhoods,
                 key=lambda n: _haversine_km((lng, lat), (n["center_lng"], n["center_lat"])),
             )
             if _haversine_km((lng, lat), (nearest_nh["center_lng"], nearest_nh["center_lat"])) <= 2.5:
-                d_label = nearest_nh.get("district_name") or DISTRICT_DISPLAY_NAMES.get(
-                    nearest_nh["district_slug"], ""
-                )
+                d_label = nearest_nh.get("district_name") or self.districts.get(
+                    nearest_nh["district_slug"], {}
+                ).get("name") or DISTRICT_DISPLAY_NAMES.get(nearest_nh["district_slug"], "")
                 return nearest_nh["district_slug"], f"{nearest_nh['name']} ({d_label})"
 
-        # Fallback to preferred or nearest district centroid
-        if preferred_district and preferred_district in VALID_DISTRICTS and preferred_district != "all":
-            return preferred_district, f"{DISTRICT_DISPLAY_NAMES.get(preferred_district, preferred_district.title())} 112 Noktası"
+        # 4. Fallback to preferred or nearest district centroid
+        if preferred_district and preferred_district in self.valid_districts and preferred_district != "all":
+            d_label = self.districts.get(preferred_district, {}).get("name") or DISTRICT_DISPLAY_NAMES.get(
+                preferred_district, preferred_district.title()
+            )
+            return preferred_district, f"{d_label} 112 Noktası"
 
         if self.districts:
             nearest_d = min(
@@ -558,7 +635,7 @@ class HealthSimulationEngine:
     def _estimate_covered_population(
         self, iso_poly: Polygon, origin_lng: float, origin_lat: float, radius_km: float
     ) -> int:
-        """Compute covered population via spatial polygon overlap with PostGIS neighborhoods & districts."""
+        """Compute covered population via O(log N) STRtree spatial overlap with neighborhoods & districts."""
         if not self.neighborhoods and not self.districts:
             # Offline fallback using typical central Istanbul density (~16,500 people/km^2)
             area_km2 = _polygon_area_km2(
@@ -568,34 +645,51 @@ class HealthSimulationEngine:
             return int(round(area_km2 * 16500.0))
 
         total_pop = 0.0
-        covered_pilot_districts: set[str] = set()
 
-        # 1. High-resolution spatial intersection against pilot neighborhoods
-        for nh in self.neighborhoods:
-            covered_pilot_districts.add(nh["district_slug"])
-            poly = nh.get("polygon")
-            if poly is None:
-                continue
-            if not iso_poly.intersects(poly):
-                continue
-            inter = iso_poly.intersection(poly)
-            if not inter.is_empty:
-                ratio = min(1.0, float(inter.area) / nh["poly_area"])
-                total_pop += nh["population"] * ratio
+        # 1. High-resolution spatial intersection against neighborhoods via STRtree
+        if self._nh_tree is not None:
+            for idx in self._nh_tree.query(iso_poly, predicate="intersects"):
+                nh = self.neighborhoods[int(idx)]
+                poly = nh.get("polygon")
+                if poly is None:
+                    continue
+                inter = iso_poly.intersection(poly)
+                if not inter.is_empty:
+                    ratio = min(1.0, float(inter.area) / nh["poly_area"])
+                    total_pop += nh["population"] * ratio
+        elif self.neighborhoods:
+            for nh in self.neighborhoods:
+                poly = nh.get("polygon")
+                if poly is None or not iso_poly.intersects(poly):
+                    continue
+                inter = iso_poly.intersection(poly)
+                if not inter.is_empty:
+                    ratio = min(1.0, float(inter.area) / nh["poly_area"])
+                    total_pop += nh["population"] * ratio
 
-        # 2. Spatial intersection against remaining non-pilot districts (avoid double counting)
-        for slug, d_info in self.districts.items():
-            if slug in covered_pilot_districts:
-                continue
-            poly = d_info.get("polygon")
-            if poly is None:
-                continue
-            if not iso_poly.intersects(poly):
-                continue
-            inter = iso_poly.intersection(poly)
-            if not inter.is_empty:
-                ratio = min(1.0, float(inter.area) / d_info["poly_area"])
-                total_pop += d_info["population"] * ratio
+        # 2. Spatial intersection against remaining districts without neighborhood polygons
+        if self._non_nh_district_tree is not None:
+            for idx in self._non_nh_district_tree.query(iso_poly, predicate="intersects"):
+                d_info = self._non_nh_districts_list[int(idx)]
+                poly = d_info.get("polygon")
+                if poly is None:
+                    continue
+                inter = iso_poly.intersection(poly)
+                if not inter.is_empty:
+                    ratio = min(1.0, float(inter.area) / d_info["poly_area"])
+                    total_pop += d_info["population"] * ratio
+        elif self.districts and not self._nh_tree:
+            covered_nh_districts = {nh["district_slug"] for nh in self.neighborhoods}
+            for slug, d_info in self.districts.items():
+                if slug in covered_nh_districts:
+                    continue
+                poly = d_info.get("polygon")
+                if poly is None or not iso_poly.intersects(poly):
+                    continue
+                inter = iso_poly.intersection(poly)
+                if not inter.is_empty:
+                    ratio = min(1.0, float(inter.area) / d_info["poly_area"])
+                    total_pop += d_info["population"] * ratio
 
         if total_pop < 500.0:
             # Safety floor if clicked near coastline edge
@@ -966,12 +1060,29 @@ class HealthSimulationEngine:
 
         return facility_states, diversion_arcs
 
-    def compute_state(self, district_filter: str = "all") -> dict[str, Any]:
-        """Compute full Health Digital Twin state, ER diversions, active isochrone, and KPIs."""
-        d_filter = (district_filter or "all").strip().lower()
-        if d_filter not in self.valid_districts:
-            d_filter = "all"
+    def _traffic_dep_versions(self) -> tuple[int, int]:
+        t_ver = 0
+        ed_ver = 0
+        try:
+            from app.modules.traffic.engine import traffic_engines
 
+            t_eng = traffic_engines.get(self.city_slug)
+            if t_eng.is_initialized:
+                t_ver = int(getattr(t_eng, "state_version", 0))
+        except Exception:
+            pass
+        try:
+            from app.modules.education.engine import education_engines
+
+            ed_eng = education_engines.get(self.city_slug)
+            if ed_eng.is_initialized:
+                ed_ver = int(getattr(ed_eng, "state_version", 0))
+        except Exception:
+            pass
+        return (t_ver, ed_ver)
+
+    def _compute_state_uncached(self, d_filter: str) -> dict[str, Any]:
+        """Compute full Health Digital Twin state, ER diversions, active isochrone, and KPIs."""
         traffic_factor, congestion_idx, avg_traffic_speed, baseline_traffic_speed = _get_live_traffic_context(
             d_filter, self.city_slug
         )
@@ -1070,6 +1181,7 @@ class HealthSimulationEngine:
         }
 
         return {
+            "city": self.city_slug,
             "district": d_filter,
             "traffic_speed_factor": traffic_factor,
             "ambulance_speed_kmh": amb_speed,
@@ -1081,6 +1193,31 @@ class HealthSimulationEngine:
             "diversion_arcs": diversion_arcs_out,
             "summary": summary,
         }
+
+    def compute_state(self, district_filter: str = "all") -> dict[str, Any]:
+        """Return version-cached Health Digital Twin state (keyed on health + traffic versions)."""
+        d_filter = (district_filter or "all").strip().lower()
+        if d_filter not in self.valid_districts:
+            d_filter = "all"
+
+        dep_versions = self._traffic_dep_versions()
+        if d_filter == "all":
+            return self.get_or_compute_full_state(
+                dep_versions, lambda: self._compute_state_uncached("all")
+            )
+
+        dep_key = (int(self._state_version), *dep_versions)
+        if self._cached_district_dep_key != dep_key:
+            self._cached_district_views.clear()
+            self._cached_district_dep_key = dep_key
+
+        cached = self._cached_district_views.get(d_filter)
+        if cached is not None:
+            return cached
+
+        computed = self._compute_state_uncached(d_filter)
+        self._cached_district_views[d_filter] = computed
+        return computed
 
 
 health_engines = CityEnginePool(HealthSimulationEngine)

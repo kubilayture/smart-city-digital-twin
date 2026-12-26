@@ -25,6 +25,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.city_pool import CityEnginePool
 from app.core.models import District, Facility, InfraEdge, InfraNode, Neighborhood
 from app.core.redis_ws import get_redis
+from app.core.state_cache import StateCacheMixin
 from app.modules.energy.seed import (
     ISTANBUL_GENERATION_MIX,
     PILOT_ENERGY_EDGE_TYPES,
@@ -58,7 +59,7 @@ def _finite_float(val: Any, fallback: float) -> float:
     return round(float(fallback), 6)
 
 
-class EnergySimulationEngine:
+class EnergySimulationEngine(StateCacheMixin):
     """Fast in-memory electrical load-flow, outage & backup load-transfer engine."""
 
     def __init__(self, city_slug: str = DEFAULT_CITY_SLUG) -> None:
@@ -67,6 +68,9 @@ class EnergySimulationEngine:
         self.graph: nx.Graph = nx.Graph()
         self.edges_by_id: dict[str, tuple[str, str]] = {}
         self.primary_substation_by_transformer: dict[str, str] = {}
+        self.transformers_by_substation: dict[str, list[str]] = {}
+        self.districts: dict[str, dict[str, Any]] = {}
+        self.district_names: dict[str, str] = {}
         self.neighborhoods: dict[tuple[str, str], dict[str, Any]] = {}
         self.facilities: list[dict[str, Any]] = []
         self.hospital_transformers: set[str] = set()
@@ -81,6 +85,8 @@ class EnergySimulationEngine:
 
     @property
     def valid_districts(self) -> tuple[str, ...]:
+        if self.districts:
+            return ("all", *sorted(self.districts.keys()))
         pack = city_registry.get(self.city_slug)
         return ("all", *[p.slug for p in pack.pilots])
 
@@ -98,17 +104,38 @@ class EnergySimulationEngine:
             graph = nx.Graph()
             edges_by_id: dict[str, tuple[str, str]] = {}
             primary_substation_by_transformer: dict[str, str] = {}
+            transformers_by_substation: dict[str, list[str]] = {}
             faulted_nodes: set[str] = set()
 
-            # 1. Load districts map (scoped to city_slug)
+            # 1. Load districts map (scoped to city_slug — unlocks ALL city districts)
             d_rows = (
                 await session.execute(
-                    select(District.id, District.slug).where(
-                        District.city_slug == self.city_slug
-                    )
+                    select(
+                        District.id,
+                        District.slug,
+                        District.name,
+                        District.population,
+                        District.center_lng,
+                        District.center_lat,
+                    ).where(District.city_slug == self.city_slug)
                 )
             ).all()
-            district_slug_by_id = {int(r.id): str(r.slug) for r in d_rows}
+            district_slug_by_id: dict[int, str] = {}
+            districts: dict[str, dict[str, Any]] = {}
+            district_names: dict[str, str] = {}
+            for r in d_rows:
+                slug = str(r.slug).strip().lower()
+                name = str(r.name)
+                district_slug_by_id[int(r.id)] = slug
+                district_names[slug] = name
+                districts[slug] = {
+                    "id": int(r.id),
+                    "slug": slug,
+                    "name": name,
+                    "population": int(r.population or 0),
+                    "center_lng": float(r.center_lng or 0.0),
+                    "center_lat": float(r.center_lat or 0.0),
+                }
 
             # 2. Load pilot energy nodes (scoped to city_slug)
             node_stmt = select(
@@ -223,8 +250,10 @@ class EnergySimulationEngine:
                 if row.edge_type == "mv_feeder":
                     if graph.nodes[src_id]["node_type"] == "main_substation":
                         primary_substation_by_transformer[dst_id] = src_id
+                        transformers_by_substation.setdefault(src_id, []).append(dst_id)
                     elif graph.nodes[dst_id]["node_type"] == "main_substation":
                         primary_substation_by_transformer[src_id] = dst_id
+                        transformers_by_substation.setdefault(dst_id, []).append(src_id)
 
                 graph.add_edge(
                     src_id,
@@ -244,7 +273,8 @@ class EnergySimulationEngine:
                 )
                 edges_by_id[edge_id] = (src_id, dst_id)
 
-            # 4. Load pilot neighborhoods (polygons + centroids)
+            # 4. Load ALL city neighborhoods (fast LOD1 polygon fallback to geom + centroids)
+            nh_geom_expr = func.coalesce(Neighborhood.geom_lod1, Neighborhood.geom)
             n_stmt = select(
                 Neighborhood.id,
                 Neighborhood.district_id,
@@ -252,10 +282,9 @@ class EnergySimulationEngine:
                 Neighborhood.population,
                 Neighborhood.center_lng,
                 Neighborhood.center_lat,
-                func.ST_AsGeoJSON(Neighborhood.geom).label("geojson"),
+                func.ST_AsGeoJSON(nh_geom_expr, 5).label("geojson"),
             ).where(
                 Neighborhood.city_slug == self.city_slug,
-                Neighborhood.is_pilot.is_(True),
             )
             n_rows = (await session.execute(n_stmt)).all()
 
@@ -327,6 +356,9 @@ class EnergySimulationEngine:
             self.graph = graph
             self.edges_by_id = edges_by_id
             self.primary_substation_by_transformer = primary_substation_by_transformer
+            self.transformers_by_substation = transformers_by_substation
+            self.districts = districts
+            self.district_names = district_names
             self.neighborhoods = neighborhoods
             self.facilities = facilities
             self.hospital_transformers = hospital_transformers
@@ -336,12 +368,14 @@ class EnergySimulationEngine:
 
             # 6. Restore persisted Redis state or sync current DB-derived state
             await self._load_or_sync_redis_state()
+            self.bump_state_version()
 
             self._initialized = True
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             logger.info(
-                "EnergySimulationEngine initialized in %.1fms (%d nodes, %d edges, %d facilities, %d neighborhoods).",
+                "EnergySimulationEngine initialized in %.1fms (%d districts, %d nodes, %d edges, %d facilities, %d neighborhoods).",
                 elapsed_ms,
+                len(self.districts),
                 self.graph.number_of_nodes(),
                 self.graph.number_of_edges(),
                 len(self.facilities),
@@ -369,6 +403,7 @@ class EnergySimulationEngine:
                     )
                 if "auto_load_transfer" in saved:
                     self.auto_load_transfer = bool(saved["auto_load_transfer"])
+                self.bump_state_version()
                 return
         except Exception as exc:
             logger.debug("Could not read energy sim state from Redis: %s", exc)
@@ -376,7 +411,7 @@ class EnergySimulationEngine:
         await self.sync_state_to_redis()
 
     async def sync_state_to_redis(self) -> None:
-        """Persist current mutable energy simulation state to Redis `istanbul:sim:energy:state`."""
+        """Persist current mutable energy simulation state to Redis `twin:sim:{city}:energy:state`."""
         payload = {
             "faulted_nodes": sorted(self.faulted_nodes),
             "load_multiplier": self.load_multiplier,
@@ -397,6 +432,7 @@ class EnergySimulationEngine:
             self.faulted_nodes.add(node_id)
         else:
             self.faulted_nodes.discard(node_id)
+        self.bump_state_version()
         return node_id in self.faulted_nodes
 
     def set_peak_load(
@@ -411,6 +447,7 @@ class EnergySimulationEngine:
         self.load_multiplier = clamped
         if auto_load_transfer is not None:
             self.auto_load_transfer = bool(auto_load_transfer)
+        self.bump_state_version()
         return self.load_multiplier, self.auto_load_transfer
 
     def reset_state(self, district: str | None = None) -> list[str]:
@@ -432,13 +469,141 @@ class EnergySimulationEngine:
 
         self.load_multiplier = 1.0
         self.auto_load_transfer = True
+        self.bump_state_version()
         return cleared
 
     def compute_state(self, district_filter: str = "all") -> dict[str, Any]:
-        """Run electrical load-flow, outage propagation & backup load transfer in <5ms."""
+        """Return memoized citywide grid state or fast-filtered single-district state."""
         d_filter = (district_filter or "all").strip().lower()
         if d_filter not in self.valid_districts:
             d_filter = "all"
+
+        full_state = self.get_or_compute_full_state((), self._compute_all_state)
+        if d_filter == "all":
+            return dict(full_state)
+        return self._filter_state_for_district(full_state, d_filter)
+
+    def _filter_state_for_district(
+        self, full_state: dict[str, Any], d_filter: str
+    ) -> dict[str, Any]:
+        """Derive single-district grid payload in O(N) from cached full city state."""
+        nodes_out = [n for n in full_state["nodes"] if n["district_slug"] == d_filter]
+        transfers_out = [
+            x for x in full_state["load_transfers"] if x["district_slug"] == d_filter
+        ]
+        active_transfer_edge_ids = {x["edge_id"] for x in transfers_out}
+
+        edges_out: list[dict[str, Any]] = []
+        for e in full_state["edges"]:
+            if e["district_slug"] == d_filter or e["id"] in active_transfer_edge_ids:
+                edges_out.append(e)
+            elif e["edge_type"] in ("hv_line", "backup_tie"):
+                src_d = self.graph.nodes[e["source_node_id"]]["district_slug"]
+                dst_d = self.graph.nodes[e["target_node_id"]]["district_slug"]
+                if src_d == d_filter or dst_d == d_filter:
+                    edges_out.append(e)
+
+        affected_neighborhoods = [
+            nh for nh in full_state["affected_neighborhoods"] if nh["district_slug"] == d_filter
+        ]
+        geojson_features = [
+            feat
+            for feat in full_state["affected_neighborhood_geojson"]["features"]
+            if feat["properties"]["district_slug"] == d_filter
+        ]
+        affected_facilities = [
+            f for f in full_state["affected_facilities"] if f["district_slug"] == d_filter
+        ]
+
+        total_substations = 0
+        total_transformers = 0
+        faulted_count = 0
+        overloaded_count = 0
+        backup_powered_count = 0
+        total_load_mw = 0.0
+        total_capacity_mw = 0.0
+        total_shed_mw = 0.0
+        active_substation_utils: list[float] = []
+
+        for n in nodes_out:
+            st = n["status"]
+            if n["node_type"] == "main_substation":
+                total_substations += 1
+                total_capacity_mw += float(n["capacity_mva"])
+                if st != "fault":
+                    total_load_mw += float(n["current_load_mw"])
+                    active_substation_utils.append(float(n["utilization_pct"]))
+            else:
+                total_transformers += 1
+                total_shed_mw += float(n["shed_mw"])
+
+            if st == "fault":
+                faulted_count += 1
+            elif st == "overload":
+                overloaded_count += 1
+            elif st == "backup_powered":
+                backup_powered_count += 1
+
+        blackout_neighborhoods_count = sum(
+            1 for nh in affected_neighborhoods if nh["impact_level"] == "blackout"
+        )
+        total_affected_population = sum(
+            int(nh["affected_population"]) for nh in affected_neighborhoods
+        )
+        affected_hospitals_count = sum(
+            1
+            for f in affected_facilities
+            if f["domain"] == "health" or "hospital" in str(f["facility_type"])
+        )
+        affected_schools_count = sum(
+            1
+            for f in affected_facilities
+            if f["domain"] == "education"
+            or f["facility_type"] in ("high_school", "university", "school")
+        )
+        avg_util = (
+            round(sum(active_substation_utils) / len(active_substation_utils), 1)
+            if active_substation_utils
+            else 0.0
+        )
+
+        return {
+            "city": self.city_slug,
+            "district": d_filter,
+            "load_multiplier": full_state["load_multiplier"],
+            "auto_load_transfer": full_state["auto_load_transfer"],
+            "nodes": nodes_out,
+            "edges": edges_out,
+            "load_transfers": transfers_out,
+            "generation_mix": full_state["generation_mix"],
+            "affected_neighborhoods": affected_neighborhoods,
+            "affected_neighborhood_geojson": {
+                "type": "FeatureCollection",
+                "features": geojson_features,
+            },
+            "affected_facilities": affected_facilities,
+            "summary": {
+                "total_nodes": len(nodes_out),
+                "total_substations": total_substations,
+                "total_transformers": total_transformers,
+                "faulted_count": faulted_count,
+                "overloaded_count": overloaded_count,
+                "blackout_neighborhoods_count": blackout_neighborhoods_count,
+                "backup_powered_count": backup_powered_count,
+                "affected_population": total_affected_population,
+                "shed_mw": round(total_shed_mw, 1),
+                "total_load_mw": round(total_load_mw, 1),
+                "total_capacity_mw": round(total_capacity_mw, 1),
+                "avg_utilization_pct": avg_util,
+                "affected_hospitals_count": affected_hospitals_count,
+                "affected_schools_count": affected_schools_count,
+                "active_transfers_count": len(transfers_out),
+            },
+        }
+
+    def _compute_all_state(self) -> dict[str, Any]:
+        """Run electrical load-flow, outage propagation & backup load transfer across the full city."""
+        d_filter = "all"
 
         # 1. Compute scaled transformer demands & initial substation allocation
         substation_load_mw: dict[str, float] = {}
@@ -473,6 +638,18 @@ class EnergySimulationEngine:
                         transformer_powered_by[nid] = None
                         transformer_shed_mw[nid] = demand
                         unserved_candidates.append(nid)
+
+        # Guard: ensure no healthy main_substation without attached MV transformers shows 0.0 MW / 0%
+        for nid, data in self.graph.nodes(data=True):
+            if data["node_type"] != "main_substation" or nid in self.faulted_nodes:
+                continue
+            if not self.transformers_by_substation.get(nid) and substation_load_mw.get(nid, 0.0) <= 0.0:
+                fallback_base = (
+                    float(data["base_load_mw"])
+                    if float(data["base_load_mw"]) > 0.0
+                    else round(float(data["capacity_mva"]) * 0.54, 1)
+                )
+                substation_load_mw[nid] = round(fallback_base * self.load_multiplier, 2)
 
         # 2. Automatic 34.5 kV Backup Load-Transfer (Yedek Fider) for upstream substation outages
         # Prioritize hospital-serving transformers deterministically when backup headroom is tight.

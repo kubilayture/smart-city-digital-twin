@@ -26,9 +26,18 @@ async function requestHealthJson<T>(path: string, init?: RequestInit): Promise<T
 
 export async function fetchHealthNetwork(
   district: HealthApiDistrict = 'all',
+  lod: 0 | 1 | 2 = 2,
+  bbox?: string | null,
 ): Promise<HealthNetworkResponse> {
+  const params = new URLSearchParams({
+    district,
+    lod: String(lod),
+  });
+  if (bbox) {
+    params.set('bbox', bbox);
+  }
   return requestHealthJson<HealthNetworkResponse>(
-    `/health/network?district=${encodeURIComponent(district)}`,
+    `/health/network?${params.toString()}`,
   );
 }
 

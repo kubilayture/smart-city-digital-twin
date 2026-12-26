@@ -14,6 +14,7 @@ from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.database import get_db
 from app.core.models import Alert, InfraEdge
 from app.core.redis_ws import publish_event
+from app.core.state_cache import parse_bbox, project_network_payload
 from app.modules.traffic.engine import (
     DISTRICT_DISPLAY_NAMES,
     INCIDENT_STATUS_MAP,
@@ -60,7 +61,13 @@ def _normalize_district(district: str | None, engine: TrafficSimulationEngine) -
     return val
 
 
-def _district_label(city_slug: str, district_slug: str) -> str:
+def _district_label(
+    city_slug: str,
+    district_slug: str,
+    engine: TrafficSimulationEngine | None = None,
+) -> str:
+    if engine is not None and district_slug in engine.districts:
+        return str(engine.districts[district_slug]["name"])
     pack = city_registry.get(city_slug)
     for p in pack.pilots:
         if p.slug == district_slug:
@@ -98,12 +105,21 @@ async def _get_engine(db: AsyncSession, city: str | None = None) -> tuple[str, T
 async def get_traffic_network(
     district: str = Query(default="all"),
     city: str = Query(default=DEFAULT_CITY_SLUG),
+    lod: int = Query(default=2, ge=0, le=2),
+    bbox: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Return real-time BPR traffic flow, diversions, gridlocked streets, and transit corridors."""
     city_slug, eng = await _get_engine(db, city)
     district_filter = _normalize_district(district, eng)
-    res = eng.compute_state(district=district_filter)
+    full_res = eng.compute_state(district=district_filter)
+    res = project_network_payload(
+        full_res,
+        domain="traffic",
+        lod=lod,
+        bbox=parse_bbox(bbox),
+        state_version=eng.state_version,
+    )
     res["city"] = city_slug
     return res
 
@@ -150,7 +166,7 @@ async def simulate_road_incident(
 
     edge_district = edge_meta["district_slug"]
     district_result = eng.compute_state(district=edge_district)
-    response_result = (
+    response_result = dict(
         district_result
         if response_district == edge_district
         else eng.compute_state(district=response_district)
@@ -159,7 +175,7 @@ async def simulate_road_incident(
 
     created_alert: Alert | None = None
     if incident_entry is not None:
-        district_label = _district_label(city_slug, edge_district)
+        district_label = _district_label(city_slug, edge_district, eng)
         inc_type = incident_entry["incident_type"]
         inc_info = next(
             (i for i in district_result["active_incidents"] if i["edge_id"] == payload.edge_id),
@@ -248,7 +264,7 @@ async def simulate_traffic_demand(
     multiplier = eng.set_demand_multiplier(payload.demand_multiplier)
     await eng.sync_state_to_redis()
 
-    result = eng.compute_state(district=response_district)
+    result = dict(eng.compute_state(district=response_district))
     result["city"] = city_slug
 
     await publish_event(
@@ -294,7 +310,7 @@ async def reset_traffic_simulation(
     await db.commit()
     await eng.sync_state_to_redis()
 
-    result = eng.compute_state(district=target_district)
+    result = dict(eng.compute_state(district=target_district))
     result["city"] = city_slug
 
     await publish_event(

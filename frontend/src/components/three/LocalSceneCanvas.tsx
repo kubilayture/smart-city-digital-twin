@@ -63,7 +63,7 @@ export function LocalSceneCanvas({ children, className }: LocalSceneCanvasProps)
     >
       <LocalSceneErrorBoundary>
         <Canvas
-          dpr={[1, 2]}
+          dpr={[1, 1.5]}
           frameloop={inView ? 'always' : 'never'}
           gl={{
             antialias: true,

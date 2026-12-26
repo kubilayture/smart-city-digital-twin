@@ -257,6 +257,174 @@ ISTANBUL_TRANSIT_LINES: list[dict[str, Any]] = [
             [28.8312, 41.0548],  # Mahmutbey
         ],
     },
+    {
+        "id": "ist_m1",
+        "code": "M1A/B",
+        "name": "M1A/B Yenikapı – Kirazlı / Atatürk Havalimanı Metrosu",
+        "mode": "metro",
+        "line_type": "metro",
+        "color": "#dc2626",
+        "daily_riders": 438000,
+        "daily_ridership": 438000,
+        "station_count": 23,
+        "status": "operational",
+        "districts_served": [
+            "fatih",
+            "bayrampasa",
+            "esenler",
+            "gungoren",
+            "bagcilar",
+            "bahcelievler",
+            "bakirkoy",
+        ],
+        "coordinates": [
+            [28.9518, 41.0052],  # Yenikapı
+            [28.9475, 41.0118],  # Aksaray
+            [28.9388, 41.0165],  # Emniyet-Fatih
+            [28.9285, 41.0235],  # Topkapı-Ulubatlı
+            [28.9125, 41.0345],  # Bayrampaşa-Maltepe
+            [28.8955, 41.0418],  # Otogar
+            [28.8868, 41.0315],  # Davutpaşa-YTÜ
+            [28.8845, 41.0095],  # Merter
+            [28.8732, 40.9965],  # Bakırköy-İncirli
+            [28.8615, 40.9942],  # Bahçelievler
+            [28.8475, 40.9922],  # Ataköy-Şirinevler
+            [28.8315, 40.9938],  # Yenibosna
+            [28.8185, 40.9815],  # Atatürk Havalimanı
+        ],
+    },
+    {
+        "id": "ist_m3",
+        "code": "M3",
+        "name": "M3 Bakırköy Sahil – Kayaşehir Merkez Metrosu",
+        "mode": "metro",
+        "line_type": "metro",
+        "color": "#0284c7",
+        "daily_riders": 218000,
+        "daily_ridership": 218000,
+        "station_count": 19,
+        "status": "operational",
+        "districts_served": ["bakirkoy", "bahcelievler", "gungoren", "bagcilar", "basaksehir"],
+        "coordinates": [
+            [28.8732, 40.9765],  # Bakırköy Sahil
+            [28.8735, 40.9965],  # İncirli
+            [28.8685, 41.0085],  # Haznedar
+            [28.8595, 41.0218],  # Yıldıztepe
+            [28.8435, 41.0342],  # Kirazlı
+            [28.8312, 41.0548],  # Mahmutbey
+            [28.8165, 41.0645],  # İSTOÇ
+            [28.8035, 41.0732],  # İkitelli Sanayi
+            [28.8012, 41.0938],  # Başak Konutları
+            [28.8018, 41.1065],  # Metrokent
+            [28.7748, 41.1082],  # Şehir Hastanesi (Çam ve Sakura)
+            [28.7428, 41.1195],  # Kayaşehir Merkez
+        ],
+    },
+    {
+        "id": "ist_m5",
+        "code": "M5",
+        "name": "M5 Üsküdar – Samandıra Merkez Metrosu",
+        "mode": "metro",
+        "line_type": "metro",
+        "color": "#7c3aed",
+        "daily_riders": 312000,
+        "daily_ridership": 312000,
+        "station_count": 20,
+        "status": "operational",
+        "districts_served": ["uskudar", "umraniye", "cekmekoy", "sancaktepe"],
+        "coordinates": [
+            [29.0155, 41.0262],  # Üsküdar
+            [29.0295, 41.0245],  # Fıstıkağacı
+            [29.0385, 41.0225],  # Bağlarbaşı
+            [29.0485, 41.0218],  # Altunizade
+            [29.0635, 41.0215],  # Kısıklı
+            [29.0785, 41.0192],  # Bulgurlu
+            [29.0945, 41.0248],  # Ümraniye
+            [29.1042, 41.0258],  # Çarşı
+            [29.1225, 41.0255],  # Yamanevler
+            [29.1365, 41.0248],  # Ihlamurkuyu
+            [29.1635, 41.0185],  # Dudullu
+            [29.1885, 41.0162],  # Çekmeköy
+            [29.2125, 41.0085],  # Sarıgazi
+            [29.2285, 41.0025],  # Sancaktepe
+            [29.2425, 40.9922],  # Samandıra Merkez
+        ],
+    },
+    {
+        "id": "ist_m8",
+        "code": "M8",
+        "name": "M8 Bostancı – Parseller Metrosu",
+        "mode": "metro",
+        "line_type": "metro",
+        "color": "#2563eb",
+        "daily_riders": 146000,
+        "daily_ridership": 146000,
+        "station_count": 13,
+        "status": "operational",
+        "districts_served": ["kadikoy", "atasehir", "umraniye"],
+        "coordinates": [
+            [29.0955, 40.9538],  # Bostancı
+            [29.0965, 40.9628],  # Emin Ali Paşa
+            [29.0978, 40.9748],  # Kozyatağı
+            [29.1112, 40.9805],  # Küçükbakkalköy
+            [29.1165, 40.9845],  # İçerenköy
+            [29.1342, 40.9895],  # Kayışdağı
+            [29.1465, 40.9975],  # Mevlana
+            [29.1585, 41.0055],  # İMES
+            [29.1628, 41.0185],  # Dudullu
+            [29.1525, 41.0315],  # Parseller
+        ],
+    },
+    {
+        "id": "ist_m9",
+        "code": "M9",
+        "name": "M9 Ataköy – Olimpiyat Metrosu",
+        "mode": "metro",
+        "line_type": "metro",
+        "color": "#eab308",
+        "daily_riders": 134000,
+        "daily_ridership": 134000,
+        "station_count": 14,
+        "status": "operational",
+        "districts_served": ["bakirkoy", "bahcelievler", "kucukcekmece", "bagcilar", "basaksehir"],
+        "coordinates": [
+            [28.8548, 40.9798],  # Ataköy
+            [28.8315, 40.9938],  # Yenibosna
+            [28.8225, 41.0025],  # Çobançeşme
+            [28.8185, 41.0165],  # Doğu Sanayi
+            [28.8142, 41.0288],  # Mimar Sinan
+            [28.8085, 41.0415],  # Halkalı Caddesi
+            [28.8055, 41.0535],  # Atatürk Mahallesi
+            [28.8035, 41.0642],  # Masko
+            [28.8035, 41.0732],  # İkitelli Sanayi
+            [28.7865, 41.0762],  # Ziya Gökalp
+            [28.7685, 41.0785],  # Olimpiyat
+        ],
+    },
+    {
+        "id": "ist_m11",
+        "code": "M11",
+        "name": "M11 Gayrettepe – İstanbul Havalimanı Metrosu",
+        "mode": "metro",
+        "line_type": "metro",
+        "color": "#9333ea",
+        "daily_riders": 168000,
+        "daily_ridership": 168000,
+        "station_count": 10,
+        "status": "operational",
+        "districts_served": ["besiktas", "sisli", "kagithane", "eyupsultan", "arnavutkoy"],
+        "coordinates": [
+            [29.0118, 41.0695],  # Gayrettepe
+            [28.9722, 41.0772],  # Kağıthane
+            [28.9525, 41.1065],  # Hasdal
+            [28.9185, 41.1585],  # Kemerburgaz
+            [28.8845, 41.1825],  # Göktürk
+            [28.8155, 41.2245],  # İhsaniye
+            [28.7425, 41.2615],  # İstanbul Havalimanı
+            [28.7285, 41.2385],  # Kargo Terminali
+            [28.7385, 41.1862],  # Arnavutköy Hastane
+        ],
+    },
 ]
 
 

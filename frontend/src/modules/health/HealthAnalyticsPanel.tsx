@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   flexRender,
@@ -28,9 +28,14 @@ import {
   Siren,
 } from 'lucide-react';
 import { createScenario } from '../../lib/api';
+import { getDistrictNameTr } from '../../lib/districts';
 import { cn, formatCompact, formatNumber } from '../../lib/utils';
 import { useCommandStore } from '../../store/useCommandStore';
 import { EChartBox } from '../../components/charts/EChartBox';
+import {
+  DistrictFilterSelect,
+  findDistrictCenterInCache,
+} from '../../components/hud/DistrictFilterSelect';
 import { HealthCore3D } from './HealthCore3D';
 import { useHealthStore } from './useHealthStore';
 import { useHealthNetworkQuery, useHealthSimMutations } from './useHealthData';
@@ -57,13 +62,8 @@ import type {
 export function HealthAnalyticsPanel() {
   const queryClient = useQueryClient();
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const cities = useCommandStore((s) => s.cities);
-  const activeCity = cities.find((c) => c.slug === activeCitySlug) ?? cities[0];
-  const DISTRICT_FILTER_OPTIONS: { id: HealthDistrictFilter; label: string }[] = [
-    { id: 'all', label: 'Tümü' },
-    ...(activeCity?.pilots ?? []).map((p) => ({ id: p.slug as HealthDistrictFilter, label: p.name })),
-    { id: 'citywide', label: 'Şehir Geneli' },
-  ];
+  const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
+  const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
   const setScenariosDrawerOpen = useCommandStore((s) => s.setScenariosDrawerOpen);
   const setSimState = useCommandStore((s) => s.setSimState);
@@ -82,13 +82,29 @@ export function HealthAnalyticsPanel() {
   const { data: network } = useHealthNetworkQuery(true, 'all');
   const { isochroneMutation, surgeMutation, resetMutation } = useHealthSimMutations();
 
-  const [hospitalFilter, setHospitalFilter] = useState<HealthDistrictFilter>('all');
+  const [hospitalFilter, setHospitalFilter] = useState<HealthDistrictFilter>(
+    () => selectedDistrictSlug ?? 'all',
+  );
   const [tableSearch, setTableSearch] = useState('');
   const [onlyStressedRows, setOnlyStressedRows] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([
     { id: 'er_occupancy_pct', desc: true },
   ]);
   const [savedToast, setSavedToast] = useState(false);
+
+  useEffect(() => {
+    setHospitalFilter(selectedDistrictSlug ?? 'all');
+  }, [selectedDistrictSlug]);
+
+  const handleDistrictFilterChange = (slug: string) => {
+    setHospitalFilter(slug);
+    if (slug === 'all' || slug === 'citywide') {
+      selectDistrict(null);
+    } else {
+      const center = findDistrictCenterInCache(queryClient, activeCitySlug, slug);
+      selectDistrict(slug, getDistrictNameTr(slug), center);
+    }
+  };
 
   const summary = network?.summary;
   const facilities = network?.facilities ?? [];
@@ -100,6 +116,14 @@ export function HealthAnalyticsPanel() {
     () => facilities.filter((f) => isHospitalFacility(f)),
     [facilities],
   );
+
+  const availableDistricts = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const h of hospitals) {
+      if (h.district_slug) slugs.add(h.district_slug);
+    }
+    return Array.from(slugs);
+  }, [hospitals]);
 
   const divertingHospitals = useMemo(
     () => hospitals.filter((h) => h.status === 'diverting'),
@@ -328,11 +352,16 @@ export function HealthAnalyticsPanel() {
 
   // TanStack Hospital & Capacity Table
   const tableData = useMemo(() => {
-    if (!onlyStressedRows) return hospitals;
-    return hospitals.filter(
+    const byDistrict = hospitals.filter((h) => {
+      if (hospitalFilter === 'all') return true;
+      if (hospitalFilter === 'citywide') return !PILOT_SLUGS.has(h.district_slug);
+      return h.district_slug === hospitalFilter;
+    });
+    if (!onlyStressedRows) return byDistrict;
+    return byDistrict.filter(
       (h) => h.status === 'diverting' || h.status === 'critical' || safeNum(h.er_occupancy_pct, 0) >= 80,
     );
-  }, [hospitals, onlyStressedRows]);
+  }, [hospitals, hospitalFilter, onlyStressedRows]);
 
   const columns = useMemo<ColumnDef<HealthFacility>[]>(
     () => [
@@ -713,33 +742,33 @@ export function HealthAnalyticsPanel() {
         </div>
       </div>
 
-      {/* 3. Hızlı 112 Olay Noktası (Isochrone) & Hastane Sevk Kontrolleri */}
+      {/* 3. Hızlı 112 Olay Noktası (İzokron) & Hastane Sevk Kontrolleri */}
       <div className="hud-card rounded-xl p-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Radar className="h-3.5 w-3.5 text-emerald-400" />
-            <h3 className="text-xs font-semibold text-slate-100">
-              112 Olay Noktası (Isochrone) & Sevk
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Radar className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <h3 className="truncate text-xs font-semibold text-slate-100">
+              112 Olay Noktası &amp; Sevk
             </h3>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={toggleShowIsochrone}
               className={cn(
-                'rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
+                'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
                 showIsochrone
                   ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
                   : 'border-slate-700 bg-slate-900 text-slate-500',
               )}
             >
-              Isochrone
+              İzokron
             </button>
             <button
               type="button"
               onClick={toggleShowDiversionArcs}
               className={cn(
-                'rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
+                'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition cursor-pointer',
                 showDiversionArcs
                   ? 'border-red-400/50 bg-red-500/20 text-red-200'
                   : 'border-slate-700 bg-slate-900 text-slate-500',
@@ -792,32 +821,34 @@ export function HealthAnalyticsPanel() {
           </span>
         </div>
 
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {DISTRICT_FILTER_OPTIONS.map((opt) => {
-            const active = hospitalFilter === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setHospitalFilter(opt.id)}
-                className={cn(
-                  'rounded-lg border px-2 py-1 text-[10px] font-medium transition cursor-pointer',
-                  active
-                    ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-emerald-500/25 hover:text-slate-200',
-                )}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="mt-1.5">
+          <DistrictFilterSelect
+            value={hospitalFilter}
+            onChange={handleDistrictFilterChange}
+            availableDistricts={availableDistricts}
+            includeCitywide
+            accentClass="border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
+          />
         </div>
 
         {/* Scrollable Hospital Control List */}
         <div className="hud-scroll mt-2 max-h-[210px] space-y-1.5 overflow-y-auto pr-0.5">
           {quickHospitals.length === 0 ? (
-            <div className="py-5 text-center text-[11px] text-slate-500">
-              Sağlık ağı verileri yükleniyor...
+            <div className="space-y-1.5 py-5 text-center text-[11px] text-slate-500">
+              <div>
+                {hospitalFilter === 'all'
+                  ? 'Sağlık ağı verileri yükleniyor...'
+                  : `${getDistrictLabelTr(hospitalFilter)} için kayıtlı hastane bulunamadı.`}
+              </div>
+              {hospitalFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => handleDistrictFilterChange('all')}
+                  className="rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                >
+                  Tüm İlçeleri Göster
+                </button>
+              )}
             </div>
           ) : (
             quickHospitals.map((h) => {
