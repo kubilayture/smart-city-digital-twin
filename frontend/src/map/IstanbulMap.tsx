@@ -8,6 +8,7 @@ import type { Geometry, Position } from 'geojson';
 import { Crosshair, X } from 'lucide-react';
 import { ISTANBUL_DARK_STYLE } from './styles';
 import { CAMERA_PRESETS } from './cameraPresets';
+import { buildMacroSkyline3DLayer } from './istanbulSkyline3D';
 import {
   clearMapHoverTooltipKinds,
   MapHoverTooltip,
@@ -1059,18 +1060,28 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       isEducationMode ||
       isCrisisMode;
 
-    // Smooth zoom attenuation for 3D district metric columns so they stay out of the way up close
+    // Smooth zoom attenuation for 3D district metric columns:
+    // visible at macro/regional zoom (LOD 0/1), smoothly fades & hides completely at z >= 12.9
+    // so street-level 3D OSM buildings are 100% unobstructed when inspecting any of the 39 districts.
     const columnElevationScale =
       viewportZoom <= 11.2
         ? 1
-        : viewportZoom >= 13.4
-          ? 0.14
-          : Number((1 - ((viewportZoom - 11.2) / 2.2) * 0.86).toFixed(3));
+        : viewportZoom >= 12.9
+          ? 0
+          : Number((1 - (viewportZoom - 11.2) / 1.7).toFixed(3));
+    const columnOpacity =
+      viewportZoom <= 11.8
+        ? 1
+        : viewportZoom >= 12.9
+          ? 0
+          : Number((1 - (viewportZoom - 11.8) / 1.1).toFixed(3));
 
-    // 1a. 39 Istanbul Districts GeoJsonLayer (GPU autoHighlight + smooth rounded pixel borders)
+    // 1a. 39 Istanbul Districts GeoJsonLayer (interleaved UNDER buildings-3d so 3D OSM buildings rise cleanly out of district ground)
+    const isStreetBuildingZoom = viewportZoom >= 13.0;
     if (features.length > 0) {
       baseLayers.push(
         new GeoJsonLayer<DistrictProperties>({
+          ...({ beforeId: 'buildings-3d' } as object),
           id: 'istanbul-districts',
           data: districts,
           pickable: !isCrosshairModeActive,
@@ -1091,10 +1102,11 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
             const isSelected = props.slug === selectedDistrictSlug;
             const isPilot = Boolean(props.is_pilot);
 
-            const overlayScale = isNetworkOverlayMode ? 0.42 : 1;
+            const overlayScale =
+              (isNetworkOverlayMode ? 0.42 : 1) * (isStreetBuildingZoom ? 0.42 : 1);
 
             if (isSelected) {
-              return [56, 189, 248, Math.round(125 * overlayScale)];
+              return [56, 189, 248, Math.round(115 * overlayScale)];
             }
             if (isPilot) {
               return [
@@ -1124,7 +1136,12 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
             return 1.1;
           },
           updateTriggers: {
-            getFillColor: [activeModule, selectedDistrictSlug, isNetworkOverlayMode],
+            getFillColor: [
+              activeModule,
+              selectedDistrictSlug,
+              isNetworkOverlayMode,
+              isStreetBuildingZoom,
+            ],
             getLineColor: [activeModule, selectedDistrictSlug, isNetworkOverlayMode],
             getLineWidth: [selectedDistrictSlug],
           },
@@ -1151,8 +1168,21 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
         }),
       );
 
-      // 1b. 3D Glowing Metric Columns with GPU autoHighlight & zoom-attenuated elevation
-      if (show3DColumns && !isNetworkOverlayMode) {
+      // 1a-bis. Macro 3D Urban Skyline & Iconic Landmarks Layer (LOD 0/1, z < 13.45)
+      // Smoothly hands off to real OpenFreeMap OSM 3D extruded buildings (`buildings-3d`) at z >= 13.0
+      const macroSkylineLayer = buildMacroSkyline3DLayer({
+        citySlug: activeCitySlug,
+        districts: features,
+        show3DBuildings,
+        zoom: viewportZoom,
+      });
+      if (macroSkylineLayer) {
+        baseLayers.push(macroSkylineLayer);
+      }
+
+      // 1b. 3D Glowing Metric Columns with GPU autoHighlight & zoom-attenuated elevation/opacity
+      // Automatically hides at z >= 12.9 so street-level 3D OSM buildings stay 100% unobstructed
+      if (show3DColumns && !isNetworkOverlayMode && columnOpacity > 0.01) {
         baseLayers.push(
           new ColumnLayer<DistrictFeature>({
             id: 'district-3d-columns',
@@ -1165,6 +1195,7 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
             pickable: true,
             autoHighlight: true,
             highlightColor: [56, 189, 248, 95],
+            opacity: columnOpacity,
             elevationScale: columnElevationScale,
             coverage: 0.92,
             material: {
@@ -1231,6 +1262,7 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     if ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length) {
       baseLayers.push(
         new GeoJsonLayer<PilotNeighborhoodProperties>({
+          ...({ beforeId: 'buildings-3d' } as object),
           id: 'pilot-neighborhoods',
           data: pilotNeighborhoods,
           pickable: !isNetworkOverlayMode,
@@ -1241,7 +1273,11 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
           lineMiterLimit: 2,
           lineWidthMinPixels: 1.4,
           lineWidthMaxPixels: 2.5,
-          getFillColor: isNetworkOverlayMode ? [6, 182, 212, 12] : [34, 211, 238, 28],
+          getFillColor: isNetworkOverlayMode
+            ? [6, 182, 212, 10]
+            : isStreetBuildingZoom
+              ? [34, 211, 238, 16]
+              : [34, 211, 238, 28],
           getLineColor: isNetworkOverlayMode ? [56, 224, 255, 110] : [56, 224, 255, 235],
           getLineWidth: 14,
           autoHighlight: !isNetworkOverlayMode,
@@ -1521,6 +1557,7 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     activePilotSlug,
     viewportLod,
     viewportZoom,
+    show3DBuildings,
     show3DColumns,
     showMartinMvt,
     showSeismicLayer,
