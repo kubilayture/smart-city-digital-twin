@@ -1,0 +1,77 @@
+"""Shared spatial math, geometry ops, BBox culling, LOD projection, and STRtree index."""
+
+from app.core.spatial.bbox import (
+    BBox,
+    coords_intersect_bbox,
+    geojson_feature_intersects_bbox,
+    item_intersects_bbox,
+    parse_bbox,
+    point_in_bbox,
+)
+from app.core.spatial.geo_math import (
+    haversine_km,
+    haversine_latlng_km,
+    make_ring_coords,
+    midpoint,
+    polygon_area_km2,
+    polyline_length_km,
+)
+from app.core.spatial.geometry_ops import (
+    as_multipolygon,
+    chaikin_interior_ring,
+    clamp_inside,
+    curved_line,
+    extract_polygons,
+    partition_voronoi,
+    primary_polygon,
+    separate_if_close,
+    smooth_interior_polygon,
+)
+from app.core.spatial.index import CitySpatialIndex
+from app.core.spatial.lod import (
+    DefaultLodPolicy,
+    DomainLodPolicy,
+    EducationLodPolicy,
+    EnergyLodPolicy,
+    HealthLodPolicy,
+    LodPolicyRegistry,
+    TrafficLodPolicy,
+    WaterLodPolicy,
+    lod_registry,
+    project_network_payload,
+)
+
+__all__ = [
+    "BBox",
+    "CitySpatialIndex",
+    "DefaultLodPolicy",
+    "DomainLodPolicy",
+    "EducationLodPolicy",
+    "EnergyLodPolicy",
+    "HealthLodPolicy",
+    "LodPolicyRegistry",
+    "TrafficLodPolicy",
+    "WaterLodPolicy",
+    "as_multipolygon",
+    "chaikin_interior_ring",
+    "clamp_inside",
+    "coords_intersect_bbox",
+    "curved_line",
+    "extract_polygons",
+    "geojson_feature_intersects_bbox",
+    "haversine_km",
+    "haversine_latlng_km",
+    "item_intersects_bbox",
+    "lod_registry",
+    "make_ring_coords",
+    "midpoint",
+    "parse_bbox",
+    "partition_voronoi",
+    "point_in_bbox",
+    "polygon_area_km2",
+    "polyline_length_km",
+    "primary_polygon",
+    "project_network_payload",
+    "separate_if_close",
+    "smooth_interior_polygon",
+]

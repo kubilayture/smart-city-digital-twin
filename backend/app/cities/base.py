@@ -64,6 +64,91 @@ class OpenDataConfig:
         }
 
 
+@dataclass(frozen=True)
+class CityKpiProfile:
+    """Single source of truth for per-city baseline KPIs shared by API & telemetry worker."""
+
+    peak_cap_mw: float
+    default_mw: float
+    default_flow_m3s: float
+    default_dam_pct: float
+    default_traffic_idx: float
+    default_er_pct: float
+    default_edu_pct: float
+    ambulance_eta_min: float
+    schools_secondary: str
+
+    @property
+    def eta_str(self) -> str:
+        return f"{self.ambulance_eta_min:.1f} dk"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "peak_cap_mw": self.peak_cap_mw,
+            "default_mw": self.default_mw,
+            "default_flow_m3s": self.default_flow_m3s,
+            "default_dam_pct": self.default_dam_pct,
+            "default_traffic_idx": self.default_traffic_idx,
+            "default_er_pct": self.default_er_pct,
+            "default_edu_pct": self.default_edu_pct,
+            "ambulance_eta_min": self.ambulance_eta_min,
+            "eta_str": self.eta_str,
+            "schools_secondary": self.schools_secondary,
+        }
+
+    @classmethod
+    def from_population(cls, population: int) -> CityKpiProfile:
+        """Proportional KPI baseline fallback for future city packs."""
+        pop_ratio = max(0.05, float(population) / 15_655_924.0)
+        schools = max(120, int(round(3142 * pop_ratio)))
+        students_m = round(2.86 * pop_ratio, 2)
+        return cls(
+            peak_cap_mw=round(max(450.0, 8400.0 * pop_ratio), 0),
+            default_mw=round(max(320.0, 6400.0 * pop_ratio), 0),
+            default_flow_m3s=round(36.0 * pop_ratio, 1),
+            default_dam_pct=61.5,
+            default_traffic_idx=round(min(68.0, 32.0 + 30.0 * pop_ratio), 1),
+            default_er_pct=69.0,
+            default_edu_pct=97.2,
+            ambulance_eta_min=6.9,
+            schools_secondary=f"{schools:,} Okul Aktif · {students_m:.2f}M öğrenci".replace(",", "."),
+        )
+
+
+@dataclass(frozen=True)
+class CityGeographyPolicy:
+    """Declarative geographic & hydrology policy preventing Istanbul assumptions from leaking."""
+
+    has_strait_crossing: bool = False
+    strait_name: str = ""
+    strait_sides: tuple[str, ...] = ()
+    strait_detour_factor: float = 1.0
+    strait_extra_km: float = 0.0
+    strait_overhead_min: float = 0.0
+    coastline_attenuation: bool = False
+    hydrology_basin_label: str = ""
+    hydrology_basin_offset_lat: float = 0.25
+    hydrology_basin_offset_lng: float = -0.05
+    fallback_temp_c: float = 11.0
+    fallback_apparent_c: float = 9.5
+
+    def crosses_strait(self, origin_side: str, dest_side: str) -> bool:
+        """Return True ONLY when this city has a strait crossing and endpoints span opposite sides."""
+        if not self.has_strait_crossing or len(self.strait_sides) < 2:
+            return False
+        o_side = (origin_side or "").strip().lower()
+        d_side = (dest_side or "").strip().lower()
+        return o_side != d_side and o_side in self.strait_sides and d_side in self.strait_sides
+
+    def hydrology_coords(self, weather_coords: tuple[float, float]) -> tuple[float, float]:
+        """Compute watershed sampling `(lat, lng)` from city center weather coordinates."""
+        lat, lng = weather_coords
+        return (
+            round(lat + self.hydrology_basin_offset_lat, 3),
+            round(lng + self.hydrology_basin_offset_lng, 3),
+        )
+
+
 @dataclass
 class CityPack:
     """Self-contained descriptor & seeder for one province/city module."""
@@ -78,6 +163,8 @@ class CityPack:
     branding: dict[str, str]
     pilots: list[PilotDistrictConfig]
     open_data: OpenDataConfig
+    kpi_profile: CityKpiProfile | None = None
+    geography_policy: CityGeographyPolicy = field(default_factory=CityGeographyPolicy)
     dams: list[dict[str, Any]] = field(default_factory=list)
     transit_lines: list[dict[str, Any]] = field(default_factory=list)
     generation_mix: list[dict[str, Any]] = field(default_factory=list)
@@ -86,6 +173,10 @@ class CityPack:
     seismic_bbox: dict[str, float] = field(default_factory=dict)
     seed_fn: Callable[[AsyncSession], Awaitable[None]] | None = None
     enabled: bool = True
+
+    def resolve_kpi_profile(self) -> CityKpiProfile:
+        """Return explicit `kpi_profile` or a deterministic population-scaled fallback."""
+        return self.kpi_profile or CityKpiProfile.from_population(self.population)
 
     def to_manifest(self) -> dict[str, Any]:
         return {

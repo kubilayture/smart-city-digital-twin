@@ -13,6 +13,7 @@ from typing import Any
 from app.cities.base import CityPack
 from app.cities.registry import city_registry
 from app.core.redis_ws import publish_event
+from app.core.text import normalize_tr
 from app.ingestion.live_feeds import fetch_city_seismic, fetch_city_weather
 from app.modules.cascade.engine import cascade_engines
 from app.modules.education.engine import education_engines
@@ -20,12 +21,6 @@ from app.modules.energy.engine import energy_engines
 from app.modules.health.engine import health_engines
 from app.modules.traffic.engine import traffic_engines
 from app.modules.water.engine import water_engines
-
-_TR_FOLD = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
-
-
-def normalize_tr(text: str) -> str:
-    return text.translate(_TR_FOLD).lower().strip()
 
 
 def extract_number(text: str, default: float) -> float:
@@ -207,7 +202,7 @@ class CopilotCommandService:
             {
                 "title": "Enerji Şebekesi",
                 "value": f"{float(e_sum.get('total_load_mw', 0)):.0f} MW",
-                "detail": f"Arıza: {e_sum.get('faulted_count', 0)} · Kesinti: {float(e_sum.get('total_shed_mw', 0)):.1f} MW",
+                "detail": f"Arıza: {e_sum.get('faulted_count', 0)} · Kesinti: {float(e_sum.get('shed_mw', 0)):.1f} MW",
                 "tone": "purple",
             },
             {
@@ -230,8 +225,8 @@ class CopilotCommandService:
                 "## Altyapı Modülleri Özeti",
                 f"- **Su Şebekesi:** Kapalı vana: {w_sum.get('closed_valves', 0)}, Etkilenen nüfus: {w_sum.get('affected_population', 0)}",
                 f"- **Ulaşım:** Yoğunluk %{float(t_sum.get('congestion_index', 0)):.1f}, Ortalama hız {float(t_sum.get('avg_speed_kmh', 0)):.1f} km/s, Aktif olay: {t_sum.get('active_incidents_count', 0)}",
-                f"- **Enerji:** Toplam yük {float(e_sum.get('total_load_mw', 0)):.1f} MW, Arızalı trafo: {e_sum.get('faulted_count', 0)}, Kesilen güç: {float(e_sum.get('total_shed_mw', 0)):.1f} MW",
-                f"- **Sağlık:** Ortalama acil doluluk %{float(h_sum.get('avg_er_occupancy_pct', 0)):.1f}, Boş acil yatak: {h_sum.get('total_er_free_beds', 0)}",
+                f"- **Enerji:** Toplam yük {float(e_sum.get('total_load_mw', 0)):.1f} MW, Arızalı trafo: {e_sum.get('faulted_count', 0)}, Kesilen güç: {float(e_sum.get('shed_mw', 0)):.1f} MW",
+                f"- **Sağlık:** Ortalama acil doluluk %{float(h_sum.get('avg_er_occupancy_pct', 0)):.1f}, Boş acil yatak: {h_sum.get('free_er_beds', 0)}",
                 f"- **Eğitim:** Kurum sayısı: {ed_sum.get('total_facilities', 0)}, Derslik ortalaması: {float(ed_sum.get('avg_students_per_classroom', 0)):.1f}",
             ]
         )
@@ -465,7 +460,7 @@ class CopilotCommandService:
                 {
                     "title": "Yönlendirilen Trafik",
                     "value": f"{int(t_sum.get('diverted_vehicles_vph', 0)):,} a/s",
-                    "detail": f"{t_sum.get('gridlocked_count', 0)} kilitli arter",
+                    "detail": f"{t_sum.get('gridlocked_roads_count', 0)} kilitli arter",
                     "tone": "rose",
                 },
             ],
@@ -625,7 +620,7 @@ class CopilotCommandService:
                 {
                     "title": "Acil Doluluk",
                     "value": f"%{float(h_sum.get('avg_er_occupancy_pct', 0)):.1f}",
-                    "detail": f"Boş yatak: {h_sum.get('total_er_free_beds', 0)}",
+                    "detail": f"Boş yatak: {h_sum.get('free_er_beds', 0)}",
                     "tone": "emerald",
                 },
                 {

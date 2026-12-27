@@ -7,7 +7,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.cities.registry import DEFAULT_CITY_SLUG
-from app.core.models import Alert, Scenario
+from app.core.messaging.alerts import serialize_alert
+from app.core.models import Scenario
 
 
 class ScenarioCreate(BaseModel):
@@ -23,21 +24,6 @@ class ScenarioCreate(BaseModel):
     is_active: bool = Field(default=False)
 
 
-def serialize_alert(alert: Alert) -> dict[str, Any]:
-    return {
-        "id": str(alert.id),
-        "city": alert.city_slug,
-        "severity": alert.severity,
-        "domain": alert.domain,
-        "title": alert.title,
-        "message": alert.message,
-        "district": alert.district,
-        "affected_summary": alert.affected_summary or {},
-        "acknowledged": alert.acknowledged,
-        "created_at": alert.created_at.isoformat() if alert.created_at else None,
-    }
-
-
 def serialize_scenario(scenario: Scenario) -> dict[str, Any]:
     return {
         "id": str(scenario.id),
@@ -51,3 +37,6 @@ def serialize_scenario(scenario: Scenario) -> dict[str, Any]:
         "is_active": scenario.is_active,
         "created_at": scenario.created_at.isoformat() if scenario.created_at else None,
     }
+
+
+__all__ = ["ScenarioCreate", "serialize_alert", "serialize_scenario"]

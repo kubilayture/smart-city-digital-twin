@@ -18,7 +18,14 @@ from shapely.ops import voronoi_diagram
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cities.base import CameraConfig, CityPack, OpenDataConfig, PilotDistrictConfig
+from app.cities.base import (
+    CameraConfig,
+    CityGeographyPolicy,
+    CityKpiProfile,
+    CityPack,
+    OpenDataConfig,
+    PilotDistrictConfig,
+)
 from app.core.models import (
     Alert,
     District,
@@ -680,6 +687,31 @@ CITY_PACK = CityPack(
         portal_type="static",
         base_url="https://acikveri.ankara.bel.tr",
         domain_queries={"water": "aski", "traffic": "ego", "energy": "enerji", "health": "saglik", "education": "egitim"},
+    ),
+    kpi_profile=CityKpiProfile(
+        peak_cap_mw=3400.0,
+        default_mw=2420.0,
+        default_flow_m3s=17.1,
+        default_dam_pct=54.8,
+        default_traffic_idx=46.0,
+        default_er_pct=70.5,
+        default_edu_pct=97.4,
+        ambulance_eta_min=6.6,
+        schools_secondary="1.412 Okul Aktif · 1.04M öğrenci",
+    ),
+    geography_policy=CityGeographyPolicy(
+        has_strait_crossing=False,
+        strait_name="",
+        strait_sides=(),
+        strait_detour_factor=1.0,
+        strait_extra_km=0.0,
+        strait_overhead_min=0.0,
+        coastline_attenuation=False,
+        hydrology_basin_label="Kuzey Baraj Havzaları (Çamlıdere/Kurtboğazı · Kızılırmak-Çubuk)",
+        hydrology_basin_offset_lat=0.35,
+        hydrology_basin_offset_lng=-0.15,
+        fallback_temp_c=6.8,
+        fallback_apparent_c=4.9,
     ),
     dams=ANKARA_DAMS,
     transit_lines=ANKARA_TRANSIT_LINES,

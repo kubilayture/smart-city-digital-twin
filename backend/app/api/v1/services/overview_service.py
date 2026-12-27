@@ -1,4 +1,4 @@
-"""Overview KPI assembly service (isolated per city_slug)."""
+"""Overview KPI assembly service — Single Source of Truth for API & Worker."""
 
 from __future__ import annotations
 
@@ -8,55 +8,84 @@ from typing import Any
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cities.base import CityPack
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.models import TelemetryTS
 from app.core.redis_ws import KEY_LIVE_SNAPSHOT, get_redis
 
-CITY_KPI_PROFILES: dict[str, dict[str, Any]] = {
-    "istanbul": {
-        "peak_cap_mw": 8400.0,
-        "default_mw": 6420.0,
-        "default_flow_m3s": 36.1,
-        "default_dam_pct": 68.4,
-        "default_traffic_idx": 64.0,
-        "default_er_pct": 74.2,
-        "default_edu_pct": 96.8,
-        "eta_str": "7.4 dk",
-        "schools_secondary": "3.142 Okul Aktif · 2.86M öğrenci",
-    },
-    "ankara": {
-        "peak_cap_mw": 3400.0,
-        "default_mw": 2420.0,
-        "default_flow_m3s": 17.1,
-        "default_dam_pct": 54.8,
-        "default_traffic_idx": 46.0,
-        "default_er_pct": 70.5,
-        "default_edu_pct": 97.4,
-        "eta_str": "6.6 dk",
-        "schools_secondary": "1.412 Okul Aktif · 1.04M öğrenci",
-    },
-}
-
 
 def get_city_kpi_profile(city_slug: str) -> dict[str, Any]:
-    """Return city-accurate KPI baselines, scaling proportionally for any new CityPack."""
-    if city_slug in CITY_KPI_PROFILES:
-        return CITY_KPI_PROFILES[city_slug]
-
+    """Return city-accurate KPI baselines from `CityPack.kpi_profile` (zero hardcoding)."""
     pack = city_registry.get(city_slug)
-    pop_ratio = max(0.05, pack.population / 15_655_924.0)
-    schools = max(120, int(round(3142 * pop_ratio)))
-    students_m = round(2.86 * pop_ratio, 2)
+    return pack.resolve_kpi_profile().to_dict()
+
+
+def build_overview_modules(
+    *,
+    pack: CityPack,
+    dam_fill_pct: float,
+    water_flow_m3s: float,
+    traffic_index: float,
+    avg_speed_kmh: float,
+    energy_load_mw: float,
+    er_occupancy_pct: float,
+    school_active_pct: float,
+    trends: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Assemble the canonical 5-domain KPI overview payload for API and Telemetry Worker."""
+    prof = pack.resolve_kpi_profile()
+    tr = trends or {}
+    daily_mcm = round(water_flow_m3s * 86400 / 1_000_000, 2)
+    energy_cap_pct = round(
+        min(99.5, (energy_load_mw / max(prof.peak_cap_mw, 1.0)) * 100.0), 1
+    )
+    water_agency = pack.branding.get("water_agency", "Su İdaresi")
+
     return {
-        "peak_cap_mw": round(max(450.0, 8400.0 * pop_ratio), 0),
-        "default_mw": round(max(320.0, 6400.0 * pop_ratio), 0),
-        "default_flow_m3s": round(36.0 * pop_ratio, 1),
-        "default_dam_pct": 61.5,
-        "default_traffic_idx": round(min(68.0, 32.0 + 30.0 * pop_ratio), 1),
-        "default_er_pct": 69.0,
-        "default_edu_pct": 97.2,
-        "eta_str": "6.9 dk",
-        "schools_secondary": f"{schools:,} Okul Aktif · {students_m:.2f}M öğrenci".replace(",", "."),
+        "water": {
+            "label": f"Su & {water_agency}",
+            "primary_metric": round(dam_fill_pct, 1),
+            "unit": "%",
+            "secondary": f"Baraj Doluluk · {daily_mcm:.2f}M m³/gün",
+            "status": "warning" if dam_fill_pct < 55.0 else "normal",
+            "trend": tr.get("water", -0.2),
+        },
+        "traffic": {
+            "label": "Ulaşım & Trafik",
+            "primary_metric": int(round(traffic_index)),
+            "unit": "%",
+            "secondary": f"Yoğunluk Endeksi · {avg_speed_kmh:.0f} km/s ort.",
+            "status": (
+                "critical"
+                if traffic_index >= 80
+                else ("warning" if traffic_index >= 60 else "normal")
+            ),
+            "trend": tr.get("traffic", 1.2),
+        },
+        "energy": {
+            "label": "Enerji & Şebeke",
+            "primary_metric": int(round(energy_load_mw)),
+            "unit": "MW",
+            "secondary": f"Anlık Yük · %{energy_cap_pct:.1f} kapasite",
+            "status": "warning" if energy_cap_pct >= 85.0 else "normal",
+            "trend": tr.get("energy", 0.9),
+        },
+        "health": {
+            "label": "Sağlık & Acil",
+            "primary_metric": round(er_occupancy_pct, 1),
+            "unit": "%",
+            "secondary": f"Acil Servis Doluluk · 112 ort. {prof.eta_str}",
+            "status": "warning" if er_occupancy_pct >= 80.0 else "normal",
+            "trend": tr.get("health", 0.5),
+        },
+        "education": {
+            "label": "Eğitim & Kampüs",
+            "primary_metric": round(school_active_pct, 1),
+            "unit": "%",
+            "secondary": prof.schools_secondary,
+            "status": "normal",
+            "trend": tr.get("education", 0.1),
+        },
     }
 
 
@@ -64,76 +93,34 @@ def build_default_modules(
     latest_metrics: dict[tuple[str, str], float],
     city_slug: str = DEFAULT_CITY_SLUG,
 ) -> dict[str, Any]:
-    """Assemble city-accurate 5-domain KPI overview payload from latest metric values."""
+    """Assemble city-accurate 5-domain KPI overview payload from latest DB metric values."""
     pack = city_registry.get(city_slug)
-    prof = get_city_kpi_profile(city_slug)
+    prof = pack.resolve_kpi_profile()
 
-    dam_fill = round(latest_metrics.get(("water", "dam_fill_pct"), prof["default_dam_pct"]), 1)
-    water_flow = round(latest_metrics.get(("water", "supply_flow_m3s"), prof["default_flow_m3s"]), 1)
-    daily_mcm = round(water_flow * 86400 / 1_000_000, 2)
-
+    dam_fill = round(latest_metrics.get(("water", "dam_fill_pct"), prof.default_dam_pct), 1)
+    water_flow = round(latest_metrics.get(("water", "supply_flow_m3s"), prof.default_flow_m3s), 1)
     traffic_idx = round(
-        latest_metrics.get(("traffic", "congestion_index"), prof["default_traffic_idx"]), 1
+        latest_metrics.get(("traffic", "congestion_index"), prof.default_traffic_idx), 1
     )
     avg_speed = round(
         latest_metrics.get(("traffic", "avg_speed_kmh"), max(22.0, 64.0 - traffic_idx * 0.5)), 1
     )
-
-    energy_mw = round(latest_metrics.get(("energy", "grid_load_mw"), prof["default_mw"]), 0)
-    energy_cap_pct = round(min(99.5, (energy_mw / max(prof["peak_cap_mw"], 1.0)) * 100.0), 1)
-
-    er_occ = round(latest_metrics.get(("health", "er_occupancy_pct"), prof["default_er_pct"]), 1)
+    energy_mw = round(latest_metrics.get(("energy", "grid_load_mw"), prof.default_mw), 0)
+    er_occ = round(latest_metrics.get(("health", "er_occupancy_pct"), prof.default_er_pct), 1)
     edu_active = round(
-        latest_metrics.get(("education", "school_active_pct"), prof["default_edu_pct"]), 1
+        latest_metrics.get(("education", "school_active_pct"), prof.default_edu_pct), 1
     )
-    water_agency = pack.branding.get("water_agency", "Su İdaresi")
 
-    return {
-        "water": {
-            "label": f"Su & {water_agency}",
-            "primary_metric": dam_fill,
-            "unit": "%",
-            "secondary": f"Baraj Doluluk · {daily_mcm:.2f}M m³/gün",
-            "status": "warning" if dam_fill < 55.0 else "normal",
-            "trend": -0.2,
-        },
-        "traffic": {
-            "label": "Ulaşım & Trafik",
-            "primary_metric": int(round(traffic_idx)),
-            "unit": "%",
-            "secondary": f"Yoğunluk Endeksi · {avg_speed:.0f} km/s ort.",
-            "status": (
-                "critical"
-                if traffic_idx >= 80
-                else ("warning" if traffic_idx >= 60 else "normal")
-            ),
-            "trend": 1.2,
-        },
-        "energy": {
-            "label": "Enerji & Şebeke",
-            "primary_metric": int(energy_mw),
-            "unit": "MW",
-            "secondary": f"Anlık Yük · %{energy_cap_pct:.1f} kapasite",
-            "status": "warning" if energy_cap_pct >= 85.0 else "normal",
-            "trend": 0.9,
-        },
-        "health": {
-            "label": "Sağlık & Acil",
-            "primary_metric": er_occ,
-            "unit": "%",
-            "secondary": f"Acil Servis Doluluk · 112 ort. {prof['eta_str']}",
-            "status": "warning" if er_occ >= 80.0 else "normal",
-            "trend": 0.5,
-        },
-        "education": {
-            "label": "Eğitim & Kampüs",
-            "primary_metric": edu_active,
-            "unit": "%",
-            "secondary": prof["schools_secondary"],
-            "status": "normal",
-            "trend": 0.1,
-        },
-    }
+    return build_overview_modules(
+        pack=pack,
+        dam_fill_pct=dam_fill,
+        water_flow_m3s=water_flow,
+        traffic_index=traffic_idx,
+        avg_speed_kmh=avg_speed,
+        energy_load_mw=energy_mw,
+        er_occupancy_pct=er_occ,
+        school_active_pct=edu_active,
+    )
 
 
 async def resolve_live_modules(city_slug: str, db: AsyncSession) -> dict[str, Any]:

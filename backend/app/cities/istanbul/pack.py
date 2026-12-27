@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cities.base import CameraConfig, CityPack, OpenDataConfig, PilotDistrictConfig
+from app.cities.base import (
+    CameraConfig,
+    CityGeographyPolicy,
+    CityKpiProfile,
+    CityPack,
+    OpenDataConfig,
+    PilotDistrictConfig,
+)
 
 
 async def _seed_istanbul(session: AsyncSession) -> None:
@@ -86,6 +93,31 @@ CITY_PACK = CityPack(
             "health": "saglik",
             "education": "egitim",
         },
+    ),
+    kpi_profile=CityKpiProfile(
+        peak_cap_mw=8400.0,
+        default_mw=6420.0,
+        default_flow_m3s=36.1,
+        default_dam_pct=68.4,
+        default_traffic_idx=64.0,
+        default_er_pct=74.2,
+        default_edu_pct=96.8,
+        ambulance_eta_min=7.4,
+        schools_secondary="3.142 Okul Aktif · 2.86M öğrenci",
+    ),
+    geography_policy=CityGeographyPolicy(
+        has_strait_crossing=True,
+        strait_name="İstanbul Boğazı",
+        strait_sides=("europe", "asia"),
+        strait_detour_factor=1.48,
+        strait_extra_km=3.2,
+        strait_overhead_min=4.5,
+        coastline_attenuation=True,
+        hydrology_basin_label="Kuzey Baraj Havzaları (Terkos/Ömerli)",
+        hydrology_basin_offset_lat=0.18,
+        hydrology_basin_offset_lng=-0.04,
+        fallback_temp_c=12.4,
+        fallback_apparent_c=11.2,
     ),
     weather_coords=(41.015, 28.979),
     seismic_bbox={"minlat": 40.2, "maxlat": 41.6, "minlon": 27.4, "maxlon": 30.6},
