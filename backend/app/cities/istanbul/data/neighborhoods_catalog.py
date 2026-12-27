@@ -1,18 +1,9 @@
-"""Canonical catalog of all 36 non-pilot Istanbul districts (completing 39-district coverage).
-
-Provides authentic Turkish administrative names, European/Asian side classification,
-İSKİ regional drinking-water treatment basin assignments, BEDAŞ/AYEDAŞ power distribution
-operators, real TEİAŞ 154 kV substation names, primary street corridors, and 160 real
-official neighborhoods with realistic WGS84 coordinates and population shares summing to 1.0.
-"""
+"""Istanbul 36 non-pilot districts, 160 neighborhoods, and 6 İSKİ regional treatment hubs."""
 
 from __future__ import annotations
 
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# 6 Real İSKİ Regional Drinking-Water Treatment Hubs (İçme Suyu Arıtma Tesisleri)
-# ---------------------------------------------------------------------------
 ISKI_BASIN_HUBS: dict[str, dict[str, Any]] = {
     "ikitelli": {
         "code": "ist_basin_ikitelli",
@@ -82,9 +73,7 @@ ISKI_BASIN_HUBS: dict[str, dict[str, Any]] = {
     },
 }
 
-# ---------------------------------------------------------------------------
-# All 36 Non-Pilot Istanbul Districts (All 39 minus Kadıköy, Beşiktaş, Fatih)
-# ---------------------------------------------------------------------------
+
 ISTANBUL_39_CATALOG: dict[str, dict[str, Any]] = {
     "adalar": {
         "name": "Adalar",
@@ -648,93 +637,3 @@ ISTANBUL_39_CATALOG: dict[str, dict[str, Any]] = {
         ],
     },
 }
-
-# ---------------------------------------------------------------------------
-# Inter-District 154 kV HV Backbone & 34.5 kV Backup Tie Adjacency Pairs
-# Covers ALL 39 Istanbul districts (including Kadıköy, Beşiktaş, Fatih pilots,
-# Bosphorus crossings, and Adalar submarine cable links to Kartal/Maltepe).
-# ---------------------------------------------------------------------------
-ISTANBUL_ENERGY_INTER_DISTRICT_PAIRS: list[tuple[str, str, str]] = [
-    # Far-west to inner-west European backbone
-    ("silivri", "buyukcekmece", "D-100 Batı İletim Koridoru"),
-    ("silivri", "catalca", "Kuzey Marmara Batı Ringi"),
-    ("catalca", "buyukcekmece", "Çatalca–Büyükçekmece İletim"),
-    ("catalca", "arnavutkoy", "Kuzey Trakya İletim Hattı"),
-    ("buyukcekmece", "beylikduzu", "E-5 Beylikdüzü Koridoru"),
-    ("buyukcekmece", "esenyurt", "Hadımköy–Esenyurt Ringi"),
-    ("beylikduzu", "avcilar", "Haramidere–Avcılar Koridoru"),
-    ("beylikduzu", "esenyurt", "Esenyurt–Beylikdüzü Ringi"),
-    ("avcilar", "esenyurt", "Firuzköy–Esenyurt Ringi"),
-    ("avcilar", "kucukcekmece", "Küçükçekmece Gölü Geçişi"),
-    ("esenyurt", "basaksehir", "Bahçeşehir–Başakşehir Ringi"),
-    ("arnavutkoy", "basaksehir", "Arnavutköy–İkitelli İletim"),
-    ("arnavutkoy", "eyupsultan", "Kuzey Ormanları İletim Koridoru"),
-    ("basaksehir", "kucukcekmece", "İkitelli–Halkalı Ringi"),
-    ("basaksehir", "bagcilar", "Mahmutbey–İkitelli Koridoru"),
-    ("basaksehir", "sultangazi", "Habibler–Başakşehir Ringi"),
-    ("kucukcekmece", "bagcilar", "Basın Ekspres İletim Hattı"),
-    ("kucukcekmece", "bahcelievler", "Sefaköy–Yenibosna Koridoru"),
-    ("kucukcekmece", "bakirkoy", "Florya–Küçükçekmece Sahil Ringi"),
-    ("bagcilar", "bahcelievler", "Güneşli–Yenibosna Ringi"),
-    ("bagcilar", "esenler", "Bağcılar–Esenler Ringi"),
-    ("bagcilar", "gungoren", "Bağcılar–Güngören Ringi"),
-    ("bahcelievler", "bakirkoy", "İncirli–Ataköy Koridoru"),
-    ("bahcelievler", "gungoren", "Haznedar–Bahçelievler Ringi"),
-    ("bakirkoy", "zeytinburnu", "Veliefendi–Kazlıçeşme Sahil Ringi"),
-    ("gungoren", "zeytinburnu", "Merter–Zeytinburnu Koridoru"),
-    ("gungoren", "esenler", "Davutpaşa–Güngören Ringi"),
-    ("esenler", "bayrampasa", "Otogar–Bayrampaşa Koridoru"),
-    ("esenler", "gaziosmanpasa", "Atışalanı–Gaziosmanpaşa Ringi"),
-    ("zeytinburnu", "fatih", "Topkapı–Zeytinburnu İletim"),
-    ("zeytinburnu", "bayrampasa", "Maltepe–Bayrampaşa Koridoru"),
-    ("bayrampasa", "eyupsultan", "Rami–Eyüpsultan Ringi"),
-    ("bayrampasa", "gaziosmanpasa", "Yıldırım–GOP Koridoru"),
-    ("gaziosmanpasa", "sultangazi", "Eski Edirne Asfaltı İletim"),
-    ("gaziosmanpasa", "eyupsultan", "Alibeyköy–GOP Ringi"),
-    ("sultangazi", "eyupsultan", "Alibeyköy–Sultangazi İletim"),
-    ("eyupsultan", "fatih", "Haliç Batı–Eyüp Ringi"),
-    ("eyupsultan", "beyoglu", "Sütlüce–Alibeyköy Koridoru"),
-    ("eyupsultan", "kagithane", "Cendere–Alibeyköy Ringi"),
-    ("eyupsultan", "sariyer", "Kemerburgaz–Sarıyer Koridoru"),
-    ("fatih", "beyoglu", "Unkapanı–Haliç İletim Geçişi"),
-    ("beyoglu", "sisli", "Taksim–Osmanbey Koridoru"),
-    ("beyoglu", "besiktas", "Dolmabahçe–Beşiktaş Ringi"),
-    ("sisli", "kagithane", "Mecidiyeköy–Çağlayan Koridoru"),
-    ("sisli", "besiktas", "Gayrettepe–Esentepe Ringi"),
-    ("kagithane", "besiktas", "Levent–Gültepe Ringi"),
-    ("kagithane", "sariyer", "Seyrantepe–Maslak İletim"),
-    ("besiktas", "sariyer", "Büyükdere–Maslak Koridoru"),
-    # Bosphorus Crossings (Europe <-> Asia)
-    ("besiktas", "uskudar", "Boğaziçi 154kV Denizaltı Geçişi"),
-    ("sariyer", "beykoz", "Boğaziçi Kuzey 154kV Geçişi"),
-    # Asian Side Backbone
-    ("beykoz", "uskudar", "Beykoz–Çengelköy Sahil Koridoru"),
-    ("beykoz", "umraniye", "Kavacık–Hekimbaşı İletim"),
-    ("beykoz", "cekmekoy", "Çavuşbaşı–Çekmeköy Ringi"),
-    ("beykoz", "sile", "Riva–Şile Kuzey Koridoru"),
-    ("uskudar", "kadikoy", "Altunizade–Acıbadem Koridoru"),
-    ("uskudar", "umraniye", "Kısıklı–Ümraniye İletim"),
-    ("uskudar", "atasehir", "Bulgurlu–Ataşehir Ringi"),
-    ("kadikoy", "atasehir", "Kozyatağı–Ataşehir Koridoru"),
-    ("kadikoy", "maltepe", "Bostancı–Küçükyalı Sahil Ringi"),
-    ("umraniye", "atasehir", "Ümraniye–Ataşehir İletim"),
-    ("umraniye", "cekmekoy", "Alemdağ–Çekmeköy Koridoru"),
-    ("umraniye", "sancaktepe", "Dudullu–Sarıgazi Ringi"),
-    ("atasehir", "maltepe", "İçerenköy–Maltepe Koridoru"),
-    ("atasehir", "sancaktepe", "Kayışdağı–Sancaktepe Ringi"),
-    ("cekmekoy", "sancaktepe", "Taşdelen–Yenidoğan Koridoru"),
-    ("cekmekoy", "sile", "Şile Otoyolu İletim Hattı"),
-    ("cekmekoy", "pendik", "Ömerli–Kurtköy Ringi"),
-    ("sile", "pendik", "Darlık–Pendik Doğu İletim"),
-    ("maltepe", "kartal", "E-5 Maltepe–Kartal Koridoru"),
-    ("maltepe", "sancaktepe", "Başıbüyük–Samandıra Ringi"),
-    ("sancaktepe", "sultanbeyli", "Samandıra–Sultanbeyli İletim"),
-    ("sancaktepe", "kartal", "Samandıra–Yakacık Koridoru"),
-    ("sultanbeyli", "kartal", "Sultanbeyli–Uğur Mumcu Ringi"),
-    ("sultanbeyli", "pendik", "TEM Sultanbeyli–Kurtköy Koridoru"),
-    ("kartal", "pendik", "D-100 Kartal–Pendik Sahil İletim"),
-    ("pendik", "tuzla", "Kaynarca–Tuzla OSB Koridoru"),
-    # Adalar Submarine Cable Links
-    ("kartal", "adalar", "Kartal–Büyükada Denizaltı Kablosu"),
-    ("maltepe", "adalar", "Maltepe–Heybeliada Yedek Denizaltı Kablosu"),
-]

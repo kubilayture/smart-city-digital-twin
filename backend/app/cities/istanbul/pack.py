@@ -1,4 +1,4 @@
-"""Istanbul (34) City Pack — self-contained province plugin."""
+"""Istanbul (34) City Pack — self-contained province plugin symmetric with all other CityPacks."""
 
 from __future__ import annotations
 
@@ -6,34 +6,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cities.base import (
     CameraConfig,
-    CityGeographyPolicy,
-    CityKpiProfile,
     CityPack,
     OpenDataConfig,
     PilotDistrictConfig,
 )
+from app.cities.istanbul.data.cascade_presets import (
+    ISTANBUL_CASCADE_PRESETS,
+    ISTANBUL_DEMO_PRESETS,
+    ISTANBUL_LANDMARKS,
+)
+from app.cities.istanbul.data.districts_catalog import (
+    CITY_SLUG,
+    ISTANBUL_KPI_PROFILE,
+)
+from app.cities.istanbul.data.energy_pilots import ISTANBUL_GENERATION_MIX
+from app.cities.istanbul.data.traffic_pilots import ISTANBUL_TRANSIT_LINES
+from app.cities.istanbul.data.water_pilots import ISTANBUL_DAMS
+from app.cities.istanbul.geography import ISTANBUL_GEOGRAPHY_POLICY
 
 
 async def _seed_istanbul(session: AsyncSession) -> None:
-    from app.cities.istanbul.coverage import seed_istanbul_full_coverage
-    from app.ingestion.istanbul_seed import seed_istanbul_if_empty
-    from app.modules.education.seed import seed_education_network
-    from app.modules.energy.seed import seed_energy_network
-    from app.modules.health.seed import seed_health_network
-    from app.modules.traffic.seed import seed_traffic_network
-    from app.modules.water.seed import seed_water_network
+    from app.cities.istanbul.seeders import seed_istanbul_all
 
-    await seed_istanbul_if_empty(session)
-    await seed_water_network(session)
-    await seed_traffic_network(session)
-    await seed_energy_network(session)
-    await seed_health_network(session)
-    await seed_education_network(session)
-    await seed_istanbul_full_coverage(session)
+    await seed_istanbul_all(session)
 
 
 CITY_PACK = CityPack(
-    slug="istanbul",
+    slug=CITY_SLUG,
     name="İstanbul",
     plate_code="34",
     region="Marmara",
@@ -60,7 +59,14 @@ CITY_PACK = CityPack(
         PilotDistrictConfig(
             slug="kadikoy",
             name="Kadıköy",
-            camera=CameraConfig(lng=29.035, lat=40.988, zoom=14.5, pitch=58.0, bearing=25.0, duration=1700),
+            camera=CameraConfig(
+                lng=29.035,
+                lat=40.988,
+                zoom=14.5,
+                pitch=58.0,
+                bearing=25.0,
+                duration=1700,
+            ),
             default_water_demo_label="Kadıköy Ana İsale",
             default_traffic_demo_label="Bağdat Cad.",
             default_energy_demo_label="Acıbadem 154kV",
@@ -68,7 +74,14 @@ CITY_PACK = CityPack(
         PilotDistrictConfig(
             slug="besiktas",
             name="Beşiktaş",
-            camera=CameraConfig(lng=29.007, lat=41.043, zoom=14.6, pitch=58.0, bearing=-20.0, duration=1700),
+            camera=CameraConfig(
+                lng=29.007,
+                lat=41.043,
+                zoom=14.6,
+                pitch=58.0,
+                bearing=-20.0,
+                duration=1700,
+            ),
             default_water_demo_label="Beşiktaş İsale",
             default_traffic_demo_label="Barbaros Blv.",
             default_energy_demo_label="Beşiktaş 154kV",
@@ -76,7 +89,14 @@ CITY_PACK = CityPack(
         PilotDistrictConfig(
             slug="fatih",
             name="Fatih",
-            camera=CameraConfig(lng=28.949, lat=41.015, zoom=14.5, pitch=56.0, bearing=10.0, duration=1700),
+            camera=CameraConfig(
+                lng=28.949,
+                lat=41.015,
+                zoom=14.5,
+                pitch=56.0,
+                bearing=10.0,
+                duration=1700,
+            ),
             default_water_demo_label="Fatih İsale",
             default_traffic_demo_label="Vatan Cad.",
             default_energy_demo_label="Vatan-Topkapı 154kV",
@@ -94,31 +114,14 @@ CITY_PACK = CityPack(
             "education": "egitim",
         },
     ),
-    kpi_profile=CityKpiProfile(
-        peak_cap_mw=8400.0,
-        default_mw=6420.0,
-        default_flow_m3s=36.1,
-        default_dam_pct=68.4,
-        default_traffic_idx=64.0,
-        default_er_pct=74.2,
-        default_edu_pct=96.8,
-        ambulance_eta_min=7.4,
-        schools_secondary="3.142 Okul Aktif · 2.86M öğrenci",
-    ),
-    geography_policy=CityGeographyPolicy(
-        has_strait_crossing=True,
-        strait_name="İstanbul Boğazı",
-        strait_sides=("europe", "asia"),
-        strait_detour_factor=1.48,
-        strait_extra_km=3.2,
-        strait_overhead_min=4.5,
-        coastline_attenuation=True,
-        hydrology_basin_label="Kuzey Baraj Havzaları (Terkos/Ömerli)",
-        hydrology_basin_offset_lat=0.18,
-        hydrology_basin_offset_lng=-0.04,
-        fallback_temp_c=12.4,
-        fallback_apparent_c=11.2,
-    ),
+    kpi_profile=ISTANBUL_KPI_PROFILE,
+    geography_policy=ISTANBUL_GEOGRAPHY_POLICY,
+    dams=ISTANBUL_DAMS,
+    transit_lines=ISTANBUL_TRANSIT_LINES,
+    generation_mix=ISTANBUL_GENERATION_MIX,
+    cascade_presets=ISTANBUL_CASCADE_PRESETS,
+    landmarks=ISTANBUL_LANDMARKS,
+    demo_presets=ISTANBUL_DEMO_PRESETS,
     weather_coords=(41.015, 28.979),
     seismic_bbox={"minlat": 40.2, "maxlat": 41.6, "minlon": 27.4, "maxlon": 30.6},
     seed_fn=_seed_istanbul,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -115,6 +116,25 @@ class CityKpiProfile:
         )
 
 
+def default_urban_anisotropy(
+    lng: float,
+    lat: float,
+    _side: str,
+    theta: float,
+    _minutes: int,
+) -> float:
+    """Generic urban road-mesh directional shaping without coastline/strait attenuation."""
+    arterial = (
+        1.0
+        + 0.13 * math.cos(2.0 * (theta - 0.30))
+        + 0.07 * math.cos(4.0 * (theta - 0.14))
+        + 0.05 * math.sin(3.0 * theta + 0.55)
+    )
+    phase = ((lng * 137.5) + (lat * 251.3)) % (2.0 * math.pi)
+    grid_jitter = 0.04 * math.sin(5.0 * theta + phase)
+    return max(0.56, min(1.22, arterial + grid_jitter))
+
+
 @dataclass(frozen=True)
 class CityGeographyPolicy:
     """Declarative geographic & hydrology policy preventing Istanbul assumptions from leaking."""
@@ -131,6 +151,8 @@ class CityGeographyPolicy:
     hydrology_basin_offset_lng: float = -0.05
     fallback_temp_c: float = 11.0
     fallback_apparent_c: float = 9.5
+    anisotropy_fn: Callable[[float, float, str, float, int], float] | None = None
+    side_classifier: Callable[[float, float, str | None], str] | None = None
 
     def crosses_strait(self, origin_side: str, dest_side: str) -> bool:
         """Return True ONLY when this city has a strait crossing and endpoints span opposite sides."""
@@ -139,6 +161,30 @@ class CityGeographyPolicy:
         o_side = (origin_side or "").strip().lower()
         d_side = (dest_side or "").strip().lower()
         return o_side != d_side and o_side in self.strait_sides and d_side in self.strait_sides
+
+    def directional_anisotropy(
+        self,
+        lng: float,
+        lat: float,
+        side: str,
+        theta: float,
+        minutes: int,
+    ) -> float:
+        """Compute directional road/geography anisotropy factor for isochrone shaping."""
+        fn = self.anisotropy_fn or default_urban_anisotropy
+        return fn(lng, lat, side, theta, minutes)
+
+    def classify_side(
+        self,
+        lng: float,
+        lat: float,
+        district_slug: str | None = None,
+        default: str = "merkez",
+    ) -> str:
+        """Classify a point or district into a geographic side using this city's policy."""
+        if self.side_classifier is not None:
+            return self.side_classifier(lng, lat, district_slug)
+        return default
 
     def hydrology_coords(self, weather_coords: tuple[float, float]) -> tuple[float, float]:
         """Compute watershed sampling `(lat, lng)` from city center weather coordinates."""
@@ -169,6 +215,8 @@ class CityPack:
     transit_lines: list[dict[str, Any]] = field(default_factory=list)
     generation_mix: list[dict[str, Any]] = field(default_factory=list)
     cascade_presets: list[dict[str, Any]] = field(default_factory=list)
+    landmarks: tuple[dict[str, Any], ...] = ()
+    demo_presets: dict[str, Any] = field(default_factory=dict)
     weather_coords: tuple[float, float] = (41.015, 28.979)  # (lat, lng)
     seismic_bbox: dict[str, float] = field(default_factory=dict)
     seed_fn: Callable[[AsyncSession], Awaitable[None]] | None = None
@@ -191,6 +239,8 @@ class CityPack:
             "pilots": [p.to_dict() for p in self.pilots],
             "pilot_slugs": [p.slug for p in self.pilots],
             "open_data": self.open_data.to_dict(),
+            "landmarks": [dict(lm) for lm in self.landmarks],
+            "demo_presets": dict(self.demo_presets),
             "weather_coords": {"lat": self.weather_coords[0], "lng": self.weather_coords[1]},
             "enabled": self.enabled,
         }

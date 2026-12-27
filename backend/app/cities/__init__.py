@@ -5,11 +5,20 @@ Any new province/city can be added by creating a self-contained folder under
 No edits to core engines, routers, or other city packs are required.
 """
 
-from app.cities.base import CameraConfig, CityPack, OpenDataConfig, PilotDistrictConfig
+from app.cities.base import (
+    CameraConfig,
+    CityGeographyPolicy,
+    CityKpiProfile,
+    CityPack,
+    OpenDataConfig,
+    PilotDistrictConfig,
+)
 from app.cities.registry import city_registry
 
 __all__ = [
     "CameraConfig",
+    "CityGeographyPolicy",
+    "CityKpiProfile",
     "CityPack",
     "OpenDataConfig",
     "PilotDistrictConfig",

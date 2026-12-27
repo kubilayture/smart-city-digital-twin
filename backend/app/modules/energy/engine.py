@@ -1144,8 +1144,11 @@ class EnergySimulationEngine(StateCacheMixin):
             "active_transfers_count": len(transfers_out),
         }
 
-        base_mix = city_registry.get(self.city_slug).generation_mix or ISTANBUL_GENERATION_MIX
-        city_base_mw = 2420.0 if self.city_slug == "ankara" else 6420.0
+        pack = city_registry.get(self.city_slug)
+        base_mix = pack.generation_mix or ISTANBUL_GENERATION_MIX
+        city_base_mw = float(
+            pack.demo_presets.get("energy_base_mw") or pack.resolve_kpi_profile().default_mw
+        )
         mix_total_mw = max(total_load_mw, city_base_mw * self.load_multiplier)
         enriched_mix = [
             {
