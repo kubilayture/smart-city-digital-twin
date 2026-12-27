@@ -133,12 +133,18 @@ export function buildHealthStaticLayers({
 
     isochroneLayers.push(
       new GeoJsonLayer({
+        ...({ beforeId: 'buildings-3d' } as object),
         id: 'health-isochrone-bands',
         data: sortedCollection,
+        parameters: {
+          depthWriteEnabled: false,
+          depthCompare: 'always' as const,
+        },
         pickable: false,
         stroked: true,
         filled: true,
         extruded: false,
+        lineBillboard: true,
         lineJointRounded: true,
         lineCapRounded: true,
         lineMiterLimit: 2,

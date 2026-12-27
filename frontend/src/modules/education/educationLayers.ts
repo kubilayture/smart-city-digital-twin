@@ -199,12 +199,18 @@ export function buildEducationStaticLayers({
 
     coverageLayers.push(
       new GeoJsonLayer({
+        ...({ beforeId: 'buildings-3d' } as object),
         id: 'education-coverage-rings',
         data: sortedCollection,
+        parameters: {
+          depthWriteEnabled: false,
+          depthCompare: 'always' as const,
+        },
         pickable: false,
         stroked: true,
         filled: true,
         extruded: false,
+        lineBillboard: true,
         lineJointRounded: true,
         lineCapRounded: true,
         lineMiterLimit: 2,

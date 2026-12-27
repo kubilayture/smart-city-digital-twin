@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { ColumnLayer, GeoJsonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { ColumnLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { MVTLayer } from '@deck.gl/geo-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import type { Geometry, Position } from 'geojson';
@@ -241,6 +241,16 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
   const lastEducationFacilityClickRef = useRef<number>(0);
   const lastLodRef = useRef<ViewportLod>(0);
   const lastPaddedBboxRef = useRef<ViewportBbox | null>(null);
+  const isDraggingRef = useRef<boolean>(false);
+  const hoveredDistrictIdRef = useRef<string | number | null>(null);
+  const hoveredNeighborhoodIdRef = useRef<string | number | null>(null);
+  const districtBySlugRef = useRef<Map<string, DistrictProperties>>(new Map());
+  const neighborhoodByIdRef = useRef<Map<string, PilotNeighborhoodProperties>>(new Map());
+  const interactionFlagsRef = useRef({
+    isCrosshairModeActive: false,
+    isNetworkOverlayMode: false,
+  });
+  const nativeMetaRef = useRef({ layers: 0, entities: 0 });
 
   const [mapReady, setMapReady] = useState(false);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
@@ -369,6 +379,11 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       minZoom: 8.5,
       maxZoom: 18.2,
       attributionControl: { compact: true },
+      canvasContextAttributes: {
+        antialias: true,
+        depth: true,
+        stencil: true,
+      },
     });
 
     const overlay = new MapboxOverlay({
@@ -440,11 +455,185 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       }, 180);
     };
 
+    const emptyFeatureCollection: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [],
+    };
+
+    const clearNativeHoverStates = () => {
+      if (hoveredDistrictIdRef.current !== null && map.getSource('twin-districts')) {
+        map.setFeatureState(
+          { source: 'twin-districts', id: hoveredDistrictIdRef.current },
+          { hover: false },
+        );
+        hoveredDistrictIdRef.current = null;
+      }
+      if (hoveredNeighborhoodIdRef.current !== null && map.getSource('twin-neighborhoods')) {
+        map.setFeatureState(
+          { source: 'twin-neighborhoods', id: hoveredNeighborhoodIdRef.current },
+          { hover: false },
+        );
+        hoveredNeighborhoodIdRef.current = null;
+      }
+    };
+
+    const handleInteractionStart = () => {
+      isDraggingRef.current = true;
+      clearNativeHoverStates();
+      clearMapHoverTooltipKinds(DISTRICT_TOOLTIP_KINDS);
+      clearMapHoverTooltipKinds(NEIGHBORHOOD_TOOLTIP_KINDS);
+    };
+
+    const handleInteractionEnd = () => {
+      isDraggingRef.current = false;
+    };
+
     map.on('load', () => {
+      // Native MapLibre GeoJSON sources & layers for districts + neighborhoods:
+      // 100% locked to MapLibre camera with hardware MSAA, zero WebGL Z-fighting,
+      // smooth fills under 3D OSM buildings, and unbroken anti-aliased borders above buildings.
+      const beforeBuildings = map.getLayer('buildings-3d') ? 'buildings-3d' : undefined;
+      const beforeLabels = map.getLayer('place-neighbourhood')
+        ? 'place-neighbourhood'
+        : undefined;
+
+      if (!map.getSource('twin-districts')) {
+        map.addSource('twin-districts', {
+          type: 'geojson',
+          data: emptyFeatureCollection,
+        });
+      }
+      if (!map.getSource('twin-neighborhoods')) {
+        map.addSource('twin-neighborhoods', {
+          type: 'geojson',
+          data: emptyFeatureCollection,
+        });
+      }
+
+      if (!map.getLayer('twin-districts-fill')) {
+        map.addLayer(
+          {
+            id: 'twin-districts-fill',
+            type: 'fill',
+            source: 'twin-districts',
+            paint: {
+              'fill-color': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                '#38bdf8',
+                ['coalesce', ['get', '_fillColor'], '#0ea5e9'],
+              ],
+              'fill-opacity': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                ['coalesce', ['get', '_hoverFillOpacity'], 0.34],
+                ['coalesce', ['get', '_fillOpacity'], 0.18],
+              ],
+              'fill-antialias': true,
+            },
+          },
+          beforeBuildings,
+        );
+      }
+
+      if (!map.getLayer('twin-neighborhoods-fill')) {
+        map.addLayer(
+          {
+            id: 'twin-neighborhoods-fill',
+            type: 'fill',
+            source: 'twin-neighborhoods',
+            paint: {
+              'fill-color': '#22d3ee',
+              'fill-opacity': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                ['coalesce', ['get', '_hoverFillOpacity'], 0.22],
+                ['coalesce', ['get', '_fillOpacity'], 0.06],
+              ],
+              'fill-antialias': true,
+            },
+          },
+          beforeBuildings,
+        );
+      }
+
+      if (!map.getLayer('twin-districts-outline')) {
+        map.addLayer(
+          {
+            id: 'twin-districts-outline',
+            type: 'line',
+            source: 'twin-districts',
+            layout: {
+              'line-join': 'round',
+              'line-cap': 'round',
+            },
+            paint: {
+              'line-color': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                '#bae6fd',
+                ['coalesce', ['get', '_lineColor'], '#38bdf8'],
+              ],
+              'line-width': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                ['+', ['coalesce', ['get', '_lineWidth'], 1.2], 0.9],
+                ['coalesce', ['get', '_lineWidth'], 1.2],
+              ],
+              'line-opacity': ['coalesce', ['get', '_lineOpacity'], 0.72],
+              'line-blur': 0.45,
+            },
+          },
+          beforeLabels,
+        );
+      }
+
+      if (!map.getLayer('twin-neighborhoods-outline')) {
+        map.addLayer(
+          {
+            id: 'twin-neighborhoods-outline',
+            type: 'line',
+            source: 'twin-neighborhoods',
+            layout: {
+              'line-join': 'round',
+              'line-cap': 'round',
+            },
+            paint: {
+              'line-color': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                '#cffafe',
+                '#38e0ff',
+              ],
+              'line-width': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                2.5,
+                1.6,
+              ],
+              'line-opacity': [
+                'case',
+                ['boolean', ['feature-state', 'hover'], false],
+                0.96,
+                ['coalesce', ['get', '_lineOpacity'], 0.78],
+              ],
+              'line-blur': 0.4,
+            },
+          },
+          beforeLabels,
+        );
+      }
+
       setMapReady(true);
       commitViewportState(true);
     });
 
+    map.on('dragstart', handleInteractionStart);
+    map.on('rotatestart', handleInteractionStart);
+    map.on('pitchstart', handleInteractionStart);
+    map.on('dragend', handleInteractionEnd);
+    map.on('rotateend', handleInteractionEnd);
+    map.on('pitchend', handleInteractionEnd);
     map.on('zoom', handleZoom);
     map.on('moveend', handleMoveEnd);
 
@@ -465,6 +654,12 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     return () => {
       if (zoomTrailingTimer !== null) window.clearTimeout(zoomTrailingTimer);
       if (moveEndDebounceTimer !== null) window.clearTimeout(moveEndDebounceTimer);
+      map.off('dragstart', handleInteractionStart);
+      map.off('rotatestart', handleInteractionStart);
+      map.off('pitchstart', handleInteractionStart);
+      map.off('dragend', handleInteractionEnd);
+      map.off('rotateend', handleInteractionEnd);
+      map.off('pitchend', handleInteractionEnd);
       map.off('zoom', handleZoom);
       map.off('moveend', handleMoveEnd);
       try {
@@ -508,6 +703,188 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       );
     }
   }, [show3DBuildings, mapReady]);
+
+  // Clear stale neighborhood/district hover tooltips when switching district or city
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && mapReady) {
+      if (hoveredDistrictIdRef.current !== null && map.getSource('twin-districts')) {
+        map.setFeatureState(
+          { source: 'twin-districts', id: hoveredDistrictIdRef.current },
+          { hover: false },
+        );
+        hoveredDistrictIdRef.current = null;
+      }
+      if (hoveredNeighborhoodIdRef.current !== null && map.getSource('twin-neighborhoods')) {
+        map.setFeatureState(
+          { source: 'twin-neighborhoods', id: hoveredNeighborhoodIdRef.current },
+          { hover: false },
+        );
+        hoveredNeighborhoodIdRef.current = null;
+      }
+    }
+    clearMapHoverTooltipKinds(NEIGHBORHOOD_TOOLTIP_KINDS);
+    clearMapHoverTooltipKinds(DISTRICT_TOOLTIP_KINDS);
+  }, [selectedDistrictSlug, activeCitySlug, mapReady]);
+
+  // Native MapLibre hover + click interaction for districts & neighborhoods (paused while dragging!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const clearHover = () => {
+      if (hoveredDistrictIdRef.current !== null && map.getSource('twin-districts')) {
+        map.setFeatureState(
+          { source: 'twin-districts', id: hoveredDistrictIdRef.current },
+          { hover: false },
+        );
+        hoveredDistrictIdRef.current = null;
+      }
+      if (hoveredNeighborhoodIdRef.current !== null && map.getSource('twin-neighborhoods')) {
+        map.setFeatureState(
+          { source: 'twin-neighborhoods', id: hoveredNeighborhoodIdRef.current },
+          { hover: false },
+        );
+        hoveredNeighborhoodIdRef.current = null;
+      }
+    };
+
+    const handleMouseMove = (ev: maplibregl.MapMouseEvent) => {
+      const { isCrosshairModeActive: crosshair, isNetworkOverlayMode: networkMode } =
+        interactionFlagsRef.current;
+      if (isDraggingRef.current || crosshair || networkMode) return;
+
+      // 1. Check neighborhood hover first (zero WebGL readPixels stall — pure native MapLibre!)
+      if (map.getLayer('twin-neighborhoods-fill')) {
+        const nbHits = map.queryRenderedFeatures(ev.point, {
+          layers: ['twin-neighborhoods-fill'],
+        });
+        if (nbHits.length > 0 && nbHits[0].id !== undefined) {
+          const hitId = nbHits[0].id;
+          if (hoveredDistrictIdRef.current !== null && map.getSource('twin-districts')) {
+            map.setFeatureState(
+              { source: 'twin-districts', id: hoveredDistrictIdRef.current },
+              { hover: false },
+            );
+            hoveredDistrictIdRef.current = null;
+          }
+          if (hoveredNeighborhoodIdRef.current !== hitId) {
+            if (hoveredNeighborhoodIdRef.current !== null) {
+              map.setFeatureState(
+                { source: 'twin-neighborhoods', id: hoveredNeighborhoodIdRef.current },
+                { hover: false },
+              );
+            }
+            hoveredNeighborhoodIdRef.current = hitId;
+            map.setFeatureState(
+              { source: 'twin-neighborhoods', id: hitId },
+              { hover: true },
+            );
+          }
+          const nbProps = neighborhoodByIdRef.current.get(String(hitId));
+          if (nbProps) {
+            setMapCursor(true);
+            setMapHoverTooltip({
+              x: ev.point.x,
+              y: ev.point.y,
+              kind: 'neighborhood',
+              neighborhood: nbProps,
+            });
+            return;
+          }
+        }
+      }
+
+      // Clear neighborhood hover if pointer left neighborhoods
+      if (hoveredNeighborhoodIdRef.current !== null && map.getSource('twin-neighborhoods')) {
+        map.setFeatureState(
+          { source: 'twin-neighborhoods', id: hoveredNeighborhoodIdRef.current },
+          { hover: false },
+        );
+        hoveredNeighborhoodIdRef.current = null;
+        clearMapHoverTooltipKinds(NEIGHBORHOOD_TOOLTIP_KINDS);
+      }
+
+      // 2. Check district hover
+      if (map.getLayer('twin-districts-fill')) {
+        const distHits = map.queryRenderedFeatures(ev.point, {
+          layers: ['twin-districts-fill'],
+        });
+        if (distHits.length > 0 && distHits[0].id !== undefined) {
+          const hitId = distHits[0].id;
+          const slug = String(distHits[0].properties?.slug ?? '');
+          if (hoveredDistrictIdRef.current !== hitId) {
+            if (hoveredDistrictIdRef.current !== null) {
+              map.setFeatureState(
+                { source: 'twin-districts', id: hoveredDistrictIdRef.current },
+                { hover: false },
+              );
+            }
+            hoveredDistrictIdRef.current = hitId;
+            map.setFeatureState({ source: 'twin-districts', id: hitId }, { hover: true });
+          }
+          const distProps = districtBySlugRef.current.get(slug);
+          if (distProps) {
+            setMapCursor(true);
+            setMapHoverTooltip({
+              x: ev.point.x,
+              y: ev.point.y,
+              kind: 'district',
+              district: distProps,
+            });
+            return;
+          }
+        }
+      }
+
+      clearHover();
+      setMapCursor(false);
+      clearMapHoverTooltipKinds(DISTRICT_TOOLTIP_KINDS);
+      clearMapHoverTooltipKinds(NEIGHBORHOOD_TOOLTIP_KINDS);
+    };
+
+    const handleMouseOut = () => {
+      clearHover();
+      setMapCursor(false);
+      clearMapHoverTooltipKinds(DISTRICT_TOOLTIP_KINDS);
+      clearMapHoverTooltipKinds(NEIGHBORHOOD_TOOLTIP_KINDS);
+    };
+
+    const handleDistrictClick = (ev: maplibregl.MapMouseEvent) => {
+      if (interactionFlagsRef.current.isCrosshairModeActive) return;
+      try {
+        const picked = overlayRef.current?.pickObject({
+          x: ev.point.x,
+          y: ev.point.y,
+          radius: 5,
+        });
+        if (picked?.object) return;
+      } catch {
+        // continue to district selection
+      }
+      if (!map.getLayer('twin-districts-fill')) return;
+      const hits = map.queryRenderedFeatures(ev.point, {
+        layers: ['twin-districts-fill'],
+      });
+      if (hits.length === 0) return;
+      const slug = String(hits[0].properties?.slug ?? '');
+      const distProps = districtBySlugRef.current.get(slug);
+      if (distProps) {
+        selectDistrict(distProps.slug, distProps.name, distProps.center);
+      }
+    };
+
+    map.on('mousemove', handleMouseMove);
+    map.getCanvas().addEventListener('mouseleave', handleMouseOut);
+    map.on('click', handleDistrictClick);
+
+    return () => {
+      map.off('mousemove', handleMouseMove);
+      map.getCanvas().removeEventListener('mouseleave', handleMouseOut);
+      map.off('click', handleDistrictClick);
+      clearHover();
+    };
+  }, [mapReady, selectDistrict, setMapCursor]);
 
   // Clear stale module tooltips when leaving a mode
   useEffect(() => {
@@ -1076,99 +1453,133 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
           ? 0
           : Number((1 - (viewportZoom - 11.8) / 1.1).toFixed(3));
 
-    // 1a. 39 Istanbul Districts GeoJsonLayer (interleaved UNDER buildings-3d so 3D OSM buildings rise cleanly out of district ground)
+    // Flat 2D ground polygons must disable depth testing & depth writes in interleaved MapLibre mode
+    // to eliminate WebGL Z-fighting (color tearing, triangular flicker & chopped border lines while panning).
+    const flatGroundParameters = {
+      depthWriteEnabled: false,
+      depthCompare: 'always' as const,
+    };
+
+    // Clear stale district/neighborhood hover tooltip whenever selection or city changes
+    // Sync native MapLibre GeoJSON sources & Deck.gl 3D layers
     const isStreetBuildingZoom = viewportZoom >= 13.0;
+    interactionFlagsRef.current = {
+      isCrosshairModeActive,
+      isNetworkOverlayMode,
+    };
+
+    // 1a. Sync Native MapLibre District Polygons & Outlines (hardware MSAA, zero Z-fighting)
+    const map = mapRef.current;
+    const districtSource = map?.getSource('twin-districts') as maplibregl.GeoJSONSource | undefined;
+    if (districtSource) {
+      const nextDistrictMap = new Map<string, DistrictProperties>();
+      const overlayScale =
+        (isNetworkOverlayMode ? 0.42 : 1) * (isStreetBuildingZoom ? 0.36 : 1);
+
+      const styledDistrictFeatures = features.map((f, idx) => {
+        const props = f.properties;
+        const slug = props.slug;
+        nextDistrictMap.set(slug, props);
+
+        const { normalized } = getDistrictMetricValue(props, activeModule);
+        const isSelected = slug === selectedDistrictSlug;
+        const isPilot = Boolean(props.is_pilot);
+
+        let fillColor: string;
+        let fillOpacity: number;
+        if (isSelected) {
+          fillColor = '#38bdf8';
+          fillOpacity = Number(((105 / 255) * overlayScale).toFixed(3));
+        } else if (isPilot) {
+          fillColor = `rgb(${Math.round(r * 0.55 + 24)}, ${Math.round(g * 0.75 + 48)}, ${Math.round(b * 0.85 + 35)})`;
+          fillOpacity = Number((((48 + normalized * 64) / 255) * overlayScale).toFixed(3));
+        } else {
+          fillColor = `rgb(${Math.round(r * (0.35 + normalized * 0.65))}, ${Math.round(g * (0.35 + normalized * 0.65))}, ${Math.round(b * (0.35 + normalized * 0.65))})`;
+          fillOpacity = Number((((24 + normalized * 78) / 255) * overlayScale).toFixed(3));
+        }
+
+        const lineColor = isSelected
+          ? '#7dd3fc'
+          : isPilot
+            ? '#22d3ee'
+            : `rgb(${r}, ${g}, ${b})`;
+        const lineOpacity = isSelected
+          ? 0.94
+          : isPilot
+            ? isNetworkOverlayMode
+              ? 0.68
+              : 0.86
+            : isNetworkOverlayMode
+              ? 0.28
+              : 0.42;
+        const lineWidth = isSelected ? 2.5 : isPilot ? 1.8 : 1.15;
+
+        return {
+          type: 'Feature' as const,
+          id: typeof f.id === 'number' ? f.id : idx + 1,
+          geometry: f.geometry,
+          properties: {
+            slug,
+            _fillColor: fillColor,
+            _fillOpacity: fillOpacity,
+            _hoverFillOpacity: isStreetBuildingZoom ? 0.16 : 0.34,
+            _lineColor: lineColor,
+            _lineOpacity: lineOpacity,
+            _lineWidth: lineWidth,
+          },
+        };
+      });
+
+      districtBySlugRef.current = nextDistrictMap;
+      districtSource.setData({
+        type: 'FeatureCollection',
+        features: styledDistrictFeatures,
+      });
+    }
+
+    // 1a-ter. Sync Native MapLibre Neighborhood Polygons & Unbroken Anti-Aliased Outlines
+    const neighborhoodSource = map?.getSource('twin-neighborhoods') as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (neighborhoodSource) {
+      const nextNbMap = new Map<string, PilotNeighborhoodProperties>();
+      if ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length) {
+        const nbFillOpacity = isNetworkOverlayMode ? 0.035 : isStreetBuildingZoom ? 0.055 : 0.1;
+        const nbHoverOpacity = isNetworkOverlayMode ? 0.08 : isStreetBuildingZoom ? 0.16 : 0.24;
+        const nbLineOpacity = isNetworkOverlayMode ? 0.45 : 0.8;
+
+        const styledNeighborhoods = pilotNeighborhoods.features.map((f, idx) => {
+          const stableId = typeof f.id === 'number' ? f.id : idx + 1;
+          nextNbMap.set(String(stableId), f.properties);
+          return {
+            type: 'Feature' as const,
+            id: stableId,
+            geometry: f.geometry,
+            properties: {
+              _nbKey: String(stableId),
+              _fillOpacity: nbFillOpacity,
+              _hoverFillOpacity: nbHoverOpacity,
+              _lineOpacity: nbLineOpacity,
+            },
+          };
+        });
+
+        neighborhoodByIdRef.current = nextNbMap;
+        neighborhoodSource.setData({
+          type: 'FeatureCollection',
+          features: styledNeighborhoods,
+        });
+      } else {
+        neighborhoodByIdRef.current = nextNbMap;
+        neighborhoodSource.setData({
+          type: 'FeatureCollection',
+          features: [],
+        });
+      }
+    }
+
     if (features.length > 0) {
-      baseLayers.push(
-        new GeoJsonLayer<DistrictProperties>({
-          ...({ beforeId: 'buildings-3d' } as object),
-          id: 'istanbul-districts',
-          data: districts,
-          pickable: !isCrosshairModeActive,
-          autoHighlight: !isCrosshairModeActive,
-          highlightColor: [56, 189, 248, 95],
-          stroked: true,
-          filled: true,
-          extruded: false,
-          lineJointRounded: true,
-          lineCapRounded: true,
-          lineMiterLimit: 2,
-          lineWidthUnits: 'pixels',
-          lineWidthMinPixels: 1,
-          lineWidthMaxPixels: 3.5,
-          getFillColor: (f) => {
-            const props = f.properties;
-            const { normalized } = getDistrictMetricValue(props, activeModule);
-            const isSelected = props.slug === selectedDistrictSlug;
-            const isPilot = Boolean(props.is_pilot);
-
-            const overlayScale =
-              (isNetworkOverlayMode ? 0.42 : 1) * (isStreetBuildingZoom ? 0.42 : 1);
-
-            if (isSelected) {
-              return [56, 189, 248, Math.round(115 * overlayScale)];
-            }
-            if (isPilot) {
-              return [
-                Math.round(r * 0.55 + 24),
-                Math.round(g * 0.75 + 48),
-                Math.round(b * 0.85 + 35),
-                Math.round((48 + normalized * 64) * overlayScale),
-              ];
-            }
-            return [
-              Math.round(r * (0.35 + normalized * 0.65)),
-              Math.round(g * (0.35 + normalized * 0.65)),
-              Math.round(b * (0.35 + normalized * 0.65)),
-              Math.round((24 + normalized * 78) * overlayScale),
-            ];
-          },
-          getLineColor: (f) => {
-            const props = f.properties;
-            if (props.slug === selectedDistrictSlug) return [125, 211, 252, 245];
-            if (props.is_pilot) return [34, 211, 238, isNetworkOverlayMode ? 175 : 225];
-            return [r, g, b, isNetworkOverlayMode ? 60 : 92];
-          },
-          getLineWidth: (f) => {
-            const props = f.properties;
-            if (props.slug === selectedDistrictSlug) return 2.6;
-            if (props.is_pilot) return 1.8;
-            return 1.1;
-          },
-          updateTriggers: {
-            getFillColor: [
-              activeModule,
-              selectedDistrictSlug,
-              isNetworkOverlayMode,
-              isStreetBuildingZoom,
-            ],
-            getLineColor: [activeModule, selectedDistrictSlug, isNetworkOverlayMode],
-            getLineWidth: [selectedDistrictSlug],
-          },
-          onHover: (info: PickingInfo<DistrictFeature>) => {
-            if (info.object?.properties) {
-              setMapCursor(true);
-              setMapHoverTooltip({
-                x: info.x,
-                y: info.y,
-                kind: 'district',
-                district: info.object.properties,
-              });
-            } else {
-              setMapCursor(false);
-              clearMapHoverTooltipKinds(DISTRICT_TOOLTIP_KINDS);
-            }
-          },
-          onClick: (info: PickingInfo<DistrictFeature>) => {
-            const props = info.object?.properties;
-            if (props) {
-              selectDistrict(props.slug, props.name, props.center);
-            }
-          },
-        }),
-      );
-
-      // 1a-bis. Macro 3D Urban Skyline & Iconic Landmarks Layer (LOD 0/1, z < 13.45)
+      // 1a-bis. Macro 3D Urban Skyline & Iconic Landmarks Layer (LOD 0/1, z < 13.35)
       // Smoothly hands off to real OpenFreeMap OSM 3D extruded buildings (`buildings-3d`) at z >= 13.0
       const macroSkylineLayer = buildMacroSkyline3DLayer({
         citySlug: activeCitySlug,
@@ -1258,47 +1669,8 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       }
     }
 
-    // 1c. District Neighborhoods GeoJsonLayer + Zoom-Gated Labels (all 39 districts!)
+    // 1c. District Neighborhood Zoom-Gated Labels (polygons & unbroken borders rendered natively in MapLibre above)
     if ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length) {
-      baseLayers.push(
-        new GeoJsonLayer<PilotNeighborhoodProperties>({
-          ...({ beforeId: 'buildings-3d' } as object),
-          id: 'pilot-neighborhoods',
-          data: pilotNeighborhoods,
-          pickable: !isNetworkOverlayMode,
-          stroked: true,
-          filled: true,
-          lineJointRounded: true,
-          lineCapRounded: true,
-          lineMiterLimit: 2,
-          lineWidthMinPixels: 1.4,
-          lineWidthMaxPixels: 2.5,
-          getFillColor: isNetworkOverlayMode
-            ? [6, 182, 212, 10]
-            : isStreetBuildingZoom
-              ? [34, 211, 238, 16]
-              : [34, 211, 238, 28],
-          getLineColor: isNetworkOverlayMode ? [56, 224, 255, 110] : [56, 224, 255, 235],
-          getLineWidth: 14,
-          autoHighlight: !isNetworkOverlayMode,
-          highlightColor: [34, 211, 238, 85],
-          onHover: (
-            info: PickingInfo<GeoJSON.Feature<Geometry, PilotNeighborhoodProperties>>,
-          ) => {
-            if (info.object?.properties) {
-              setMapHoverTooltip({
-                x: info.x,
-                y: info.y,
-                kind: 'neighborhood',
-                neighborhood: info.object.properties,
-              });
-            } else {
-              clearMapHoverTooltipKinds(NEIGHBORHOOD_TOOLTIP_KINDS);
-            }
-          },
-        }),
-      );
-
       // Show custom neighborhood labels ONLY in the crisp mid-zoom sweet spot [12.6, 14.2)
       // to avoid clutter when zoomed out and prevent double mahalle labels with OpenFreeMap at >= 14.2
       if (pilotLabels.length > 0 && viewportZoom >= 12.6 && viewportZoom < 14.2) {
@@ -1326,8 +1698,10 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     if (showMartinMvt) {
       baseLayers.push(
         new MVTLayer({
+          ...({ beforeId: 'buildings-3d' } as object),
           id: 'martin-postgis-mvt',
           data: `/tiles/mvt_districts/{z}/{x}/{y}?city=${encodeURIComponent(activeCitySlug)}`,
+          parameters: flatGroundParameters,
           minZoom: 4,
           maxZoom: 16,
           stroked: true,
@@ -1534,13 +1908,21 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
 
     const composed = composeLayers(0, 0.5);
     overlay.setProps({ layers: composed });
+    const nativeGeoLayers =
+      (features.length > 0 ? 1 : 0) +
+      ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length ? 1 : 0);
+    const nativeEntities =
+      features.length +
+      ((selectedDistrictSlug || activePilotSlug) ? (pilotNeighborhoods?.features?.length ?? 0) : 0);
+    nativeMetaRef.current = { layers: nativeGeoLayers, entities: nativeEntities };
     updatePerfMeta({
       lod: viewportLod,
       zoom: viewportZoom,
-      activeDeckLayers: composed.length,
-      renderedEntities: countRenderedEntities(composed),
+      activeDeckLayers: composed.length + nativeGeoLayers,
+      renderedEntities: countRenderedEntities(composed) + nativeEntities,
     });
   }, [
+    mapReady,
     activeCitySlug,
     districts,
     pilotNeighborhoods,
@@ -1651,8 +2033,8 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       updatePerfMeta({
         lod: viewportLod,
         zoom: viewportZoom,
-        activeDeckLayers: staticLayers.length,
-        renderedEntities: countRenderedEntities(staticLayers),
+        activeDeckLayers: staticLayers.length + nativeMetaRef.current.layers,
+        renderedEntities: countRenderedEntities(staticLayers) + nativeMetaRef.current.entities,
       });
       return;
     }
@@ -1700,8 +2082,8 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
         updatePerfMeta({
           lod: viewportLod,
           zoom: viewportZoom,
-          activeDeckLayers: layers.length,
-          renderedEntities: countRenderedEntities(layers),
+          activeDeckLayers: layers.length + nativeMetaRef.current.layers,
+          renderedEntities: countRenderedEntities(layers) + nativeMetaRef.current.entities,
         });
       }
 
