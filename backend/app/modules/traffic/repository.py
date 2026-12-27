@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import networkx as nx
@@ -17,6 +19,7 @@ from app.core.spatial.geo_math import polyline_length_km
 from app.core.text import finite_float
 from app.modules.traffic.schemas import (
     INCIDENT_DEFAULT_CAPACITY_FACTOR,
+    INCIDENT_STATUS_MAP,
     MAX_DEMAND_MULTIPLIER,
     MIN_DEMAND_MULTIPLIER,
     TRAFFIC_EDGE_TYPES,
@@ -233,6 +236,54 @@ async def load_traffic_redis_state(
     except Exception as exc:
         logger.debug("Could not read traffic sim state from Redis: %s", exc)
         return None
+
+
+async def persist_road_incident(
+    session: AsyncSession,
+    edge_id: str,
+    incident_entry: Mapping[str, Any] | None,
+) -> None:
+    """Stage road incident status & properties update on `InfraEdge` (uncommitted)."""
+    try:
+        edge_uuid = uuid.UUID(edge_id)
+    except ValueError:
+        return
+    db_edge = await session.get(InfraEdge, edge_uuid)
+    if db_edge is None:
+        return
+    props = dict(db_edge.properties or {})
+    if incident_entry is None:
+        db_edge.status = "operational"
+        props.pop("incident_type", None)
+        props.pop("capacity_factor", None)
+    else:
+        inc_type = str(incident_entry["incident_type"])
+        db_edge.status = INCIDENT_STATUS_MAP[inc_type]
+        props["incident_type"] = inc_type
+        props["capacity_factor"] = incident_entry["capacity_factor"]
+    db_edge.properties = props
+
+
+async def persist_traffic_reset(
+    session: AsyncSession,
+    cleared_edge_ids: Sequence[str],
+) -> None:
+    """Stage operational status restoration for cleared traffic incident edges."""
+    edge_uuids: list[uuid.UUID] = []
+    for eid in cleared_edge_ids:
+        try:
+            edge_uuids.append(uuid.UUID(eid))
+        except ValueError:
+            continue
+    if not edge_uuids:
+        return
+    db_edges = (await session.scalars(select(InfraEdge).where(InfraEdge.id.in_(edge_uuids)))).all()
+    for edge in db_edges:
+        edge.status = "operational"
+        props = dict(edge.properties or {})
+        props.pop("incident_type", None)
+        props.pop("capacity_factor", None)
+        edge.properties = props
 
 
 async def save_traffic_redis_state(

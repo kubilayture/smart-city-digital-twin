@@ -16,12 +16,7 @@ from app.cities.registry import city_registry
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, init_db
 from app.core.redis_ws import close_redis, ws_manager
-from app.modules.cascade.engine import cascade_engines
-from app.modules.education.engine import education_engines
-from app.modules.energy.engine import energy_engines
-from app.modules.health.engine import health_engines
-from app.modules.traffic.engine import traffic_engines
-from app.modules.water.engine import water_engines
+from app.core.simulation import sim_registry
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -31,19 +26,15 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    """Initialize DB, auto-discover & seed all CityPack plugins, and warm isolated city engines."""
+async def lifespan(application: FastAPI):
+    """Initialize DB, auto-discover & seed all CityPack plugins, and warm isolated city runtimes."""
     logger.info("Starting %s (%s)", settings.app_name, settings.app_env)
+    application.state.sim_registry = sim_registry
     await init_db()
     city_registry.discover()
     async with AsyncSessionLocal() as session:
         await city_registry.sync_and_seed_all(session)
-        await water_engines.initialize_all(session)
-        await traffic_engines.initialize_all(session)
-        await energy_engines.initialize_all(session)
-        await health_engines.initialize_all(session)
-        await education_engines.initialize_all(session)
-        await cascade_engines.initialize_all(session)
+        await sim_registry.initialize_all(session)
     await ws_manager.start_redis_listener()
 
     yield
@@ -58,6 +49,7 @@ app = FastAPI(
     version="1.2.0",
     lifespan=lifespan,
 )
+app.state.sim_registry = sim_registry
 
 app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=5)
 

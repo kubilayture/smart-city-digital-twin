@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Set as AbstractSet
+import uuid
+from collections.abc import Sequence, Set as AbstractSet
 from typing import Any
 
 import networkx as nx
@@ -228,6 +229,39 @@ async def load_energy_redis_state(
     except Exception as exc:
         logger.debug("Could not read energy sim state from Redis: %s", exc)
         return None
+
+
+async def persist_substation_fault(
+    session: AsyncSession,
+    node_id: str,
+    is_faulted: bool,
+) -> None:
+    """Stage substation/transformer fault status update on `InfraNode` (uncommitted)."""
+    try:
+        node_uuid = uuid.UUID(node_id)
+    except ValueError:
+        return
+    db_node = await session.get(InfraNode, node_uuid)
+    if db_node is not None:
+        db_node.status = "fault" if is_faulted else "operational"
+
+
+async def persist_energy_reset(
+    session: AsyncSession,
+    cleared_node_ids: Sequence[str],
+) -> None:
+    """Stage operational status restoration for cleared faulted energy nodes."""
+    node_uuids: list[uuid.UUID] = []
+    for nid in cleared_node_ids:
+        try:
+            node_uuids.append(uuid.UUID(nid))
+        except ValueError:
+            continue
+    if not node_uuids:
+        return
+    db_nodes = (await session.scalars(select(InfraNode).where(InfraNode.id.in_(node_uuids)))).all()
+    for node in db_nodes:
+        node.status = "operational"
 
 
 async def save_energy_redis_state(
