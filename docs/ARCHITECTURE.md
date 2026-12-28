@@ -1,6 +1,6 @@
 # Sistem Mimarisi & Teknik Tasarım
 
-**Akıllı Şehir Dijital İkiz (`smart-city-digital-twin`)**, çekirdek koda dokunmadan yeni illerin bağımsız eklenti (`City-Pack`) olarak bağlanabildiği, tamamen Docker üzerinde çalışan 7 konteynerli, gerçek zamanlı coğrafi (GIS) ve simülasyon odaklı bir dijital ikiz platformudur.
+**Akıllı Şehir Dijital İkiz (`smart-city-digital-twin`)**, çekirdek koda dokunmadan yeni illerin bağımsız eklenti (`City-Pack`) olarak bağlanabildiği, SOLID prensiplerine uygun modüler monolit yapıda, tamamen Docker üzerinde çalışan 7 konteynerli, gerçek zamanlı coğrafi (GIS) ve simülasyon odaklı bir dijital ikiz platformudur.
 
 ---
 
@@ -8,18 +8,18 @@
 
 ```mermaid
 flowchart TB
-    User["Tarayıcı (MapLibre 3B + Deck.gl + R3F + ECharts)"]
+    User["Tarayıcı (MapLibre MSAA 3B + Deck.gl LOD + R3F + ECharts)"]
     Nginx["Nginx Reverse Proxy (:3000)"]
 
-    subgraph Frontend["Frontend Konteyneri"]
-        Vite["React 19 + TypeScript + Zustand + TanStack Query/Table"]
+    subgraph Frontend["Frontend Konteyneri (Lazy Code-Split)"]
+        Vite["React 19 + TypeScript + MODULE_REGISTRY + Sliced Zustand + TanStack Query"]
     end
 
-    subgraph Backend["Backend & Worker Katmanı"]
-        API["FastAPI REST + WebSocket (:8000)"]
+    subgraph Backend["Backend & Worker Katmanı (SOLID Modular Monolith)"]
+        API["FastAPI Thin Routers + Domain Services + Scoped WS (:8000)"]
         Worker["Async Multi-City Telemetry Worker (5s tick)"]
         Registry["Auto-Discovering CityPack Registry"]
-        Pool["CityEnginePool (İzole 6-Modül Motor Havuzu)"]
+        Pool["SimulationRegistry + Per-City asyncio.Lock + CityEnginePool"]
     end
 
     subgraph Data["Veri & Karo Katmanı"]
@@ -31,7 +31,7 @@ flowchart TB
     subgraph External["Ücretsiz Canlı Açık Veri Kaynakları"]
         OM["Open-Meteo (Hava, Hava Kalitesi EAQI, 14g Hidroloji)"]
         EMSC["EMSC Seismic Portal (Canlı Bölgesel Depremler)"]
-        IBB["İBB Açık Veri Portalı (CKAN)"]
+        IBB["Açık Veri Portalları (CKAN)"]
         OFM["OpenFreeMap (3B Vektör Altlık & Bina Katmanı)"]
     end
 
@@ -55,18 +55,58 @@ flowchart TB
 
 ---
 
-## 2. Modüler Çoklu İl (`City-Pack`) İzolasyon Mimarisi
+## 2. Backend SOLID Modüler Monolit Mimarisi
 
-Platform, çekirdek koda dokunmadan yeni illerin bağımsız eklenti olarak eklenebilmesi için 4 katmanlı izolasyon uygular:
+Backend (`backend/app/`) tek sorumluluk ilkesine (SRP) göre katmanlandırılmış, bağımsız alan (bounded-context) paketlerinden oluşur:
+
+```text
+backend/app/
+├── core/                  # SimulationRegistry, CityEnginePool, per-city asyncio.Lock,
+│                          # geo_math, geometry_lod (zoom/bbox), redis/ws/config altyapısı
+├── cities/                # Otomatik keşfedilen izole il eklentileri (CityPack)
+│   ├── base.py            # CityPack, CameraConfig, CityKpiProfile, CityGeographyPolicy
+│   ├── registry.py        # Açılışta cities/*/pack.py tarama ve PostGIS ADM2 senkronizasyonu
+│   ├── istanbul/          # 39 ilçe ADM2, 38 landmark, pilotlar, demo_presets, seeder paketi
+│   └── ankara/            # 25 ilçe ADM2, 12 landmark, pilotlar, demo_presets, seeder paketi
+├── modules/               # Her altyapı alanı için bağımsız paket
+│   ├── water/             # engine/ (graph, solver, impact, state) + service.py + router.py
+│   ├── traffic/           # engine/ (bpr, routing, incidents, impact) + service.py + router.py
+│   ├── energy/            # engine/ (grid, transfer, impact) + service.py + router.py
+│   ├── health/            # engine/ (isochrone, surge, diversion) + service.py + router.py
+│   ├── education/         # engine/ (placement, relief, rush_hour) + service.py + router.py
+│   ├── cascade/           # orchestrator, comparator, presets, models + service.py + router.py
+│   └── copilot/           # parser, actions, briefing + service.py + router.py
+├── services/
+│   ├── geo/               # ADM2 PostGIS sınırları, LOD sadeleştirme, ETag & GZip servisi
+│   └── telemetry/         # TimescaleDB 4D zaman makinesi, KPI profili & canlı besleme
+└── ingestion/             # Open-Meteo (hava/EAQI/hidroloji), EMSC deprem, CKAN bağlayıcıları
+```
+
+### 4 Katmanlı Çoklu İl (`City-Pack`) İzolasyonu
 
 1. **Veritabanı İzolasyonu:** `cities` kayıt tablosu + `districts`, `neighborhoods`, `infra_nodes`, `infra_edges`, `facilities`, `scenarios`, `alerts` tablolarında indekslenmiş `city_slug` ayrımı ve `telemetry_ts` TimescaleDB hipertablosunda `entity_id = city_slug`.
-2. **Otomatik Eklenti Keşfi (`app/cities/registry.py`):** Açılışta `backend/app/cities/*/pack.py` modüllerini tarar, `CITY_PACK` manifestini senkronize eder, seed fonksiyonunu çalıştırır ve varsa paket içindeki gerçek `districts.geojson` (`geoBoundaries-TUR-ADM2`) sınırlarını PostGIS'e uygular.
-3. **İzole Motor Havuzu (`app/core/city_pool.py`):** `CityEnginePool[T]`, her kayıtlı il için ayrı `Water`, `Traffic`, `Energy`, `Health`, `Education` ve `Cascade` motor örnekleri tutar. Redis durum anahtarları `twin:sim:{city}:{domain}:state` şeklinde ayrılmıştır.
-4. **İstemci & WebSocket İzolasyonu:** `useCommandStore.activeCitySlug` değiştiğinde tüm React Query anahtarları, API istekleri (`?city=...`), 3B kamera hedefleri, alt bar demo senaryoları, pilot filtreleri ve WebSocket `telemetry.tick` / `alerts.new` akışları yalnızca aktif ile göre işlenir.
+2. **Otomatik Eklenti Keşfi (`app/cities/registry.py`):** Açılışta `backend/app/cities/*/pack.py` modüllerini tarar, `CITY_PACK` manifestini senkronize eder, seed fonksiyonunu çalıştırır ve paket içindeki gerçek `districts.geojson` (`geoBoundaries-TUR-ADM2`) sınırlarını PostGIS'e yazar.
+3. **Eşzamanlılık Güvenli Motor Havuzu (`SimulationRegistry` + `CityEnginePool`):** Her il kendi 6 motor örneğini izole çalıştırır; eşzamanlı simülasyon mutasyonları il bazlı `asyncio.Lock` ve veritabanı rollback korumasıyla yönetilir. Redis anahtarları `twin:sim:{city}:{domain}:state` olarak ayrılır.
+4. **Şehir-Kapsamlı WebSocket & Manifest İstemci İzolasyonu:** İstemci bağlandığında ve il değiştirdiğinde `/ws/live` kanalına `{"type": "subscribe", "city": "<slug>"}` gönderir. `CityManifest` üzerinden `landmarks`, `demo_presets` ve kurum markaları (`Su (İSKİ)` / `Su (ASKİ)`) dinamik yüklenir.
 
 ---
 
-## 3. 6 Altyapı Simülasyon Motoru (Mühendislik Özeti)
+## 3. Frontend Modüler Mimari & 60 FPS LOD Motoru
+
+Frontend (`frontend/src/`) büyük monolitik bileşenlerden arındırılarak yüksek performanslı, lazy-loaded modüler yapıya dönüştürülmüştür:
+
+- **Deklaratif Modül Kaydı (`modules/registry.ts`):** `MODULE_REGISTRY`, her domain modülünün `AnalyticsPanel`, `MapBridge`, `ControlPopover` ve `BottomBar` bileşenlerini `React.lazy` ile dinamik yükler; ana paket (`index.js`) **~83 kB gzip** seviyesindedir.
+- **Parçalı Durum Yönetimi (`store/slices/`):** `useCommandStore`, `citySlice`, `mapSlice`, `hudSlice` ve `telemetrySlice` dilimlerinden oluşur. `registerCityResetCallback` mekanizması ile şehir değişiminde 6 modül store'unun tüm seçili öğeleri, popover ve pin modları otomatik temizlenir.
+- **Harita Motoru & MSAA Sınır Rendering (`map/`):**
+  - `IstanbulMap.tsx` ince orkestratördür (~142 satır); mantık `map/hooks/{useMapLibreInstance, useNativeBoundaryLayers, useBaseDeckLayers, useDeckAnimationLoop}.ts` kancalarına ayrılmıştır.
+  - İlçe ve mahalle sınır poligonları (`twin-districts-*`, `twin-neighborhoods-*`) doğrudan **MapLibre native MSAA fill/line katmanlarıyla** çizilir; böylece sürükleme (pan) sırasında kırılma ve titreme sıfırlanır.
+  - **Oyun Tarzı Zoom LOD (`LOD 0 Makro`, `LOD 1 Bölge`, `LOD 2 Sokak`)** ve `bbox` uzamsal kırpma (culling), `WeakMap` sıfır-tahsisli (zero-alloc) Deck.gl tamponları ve GPU uniform animasyon döngüsü ile 59–60 FPS korunur.
+  - Ortak Deck.gl fabrikaları (`map/deckPrimitives.ts`) ve şehir-bağımsız 3B silüet motoru (`map/istanbulSkyline3D.ts`) tüm katmanlarda tekrar kullanım sağlar.
+- **Ortak Analitik UI Kiti & Kancalar:** `components/analytics/{EntityDataTable, ScenarioActionRow, DemandPresetSliderCard}.tsx`, `components/hud/Core3DCard.tsx` ve `hooks/{useDistrictFilterSync, useSaveScenarioAction, useSafeFlyTo}.ts` tüm analitik panellerde ortak kullanılır.
+
+---
+
+## 4. 6 Altyapı Simülasyon Motoru (Mühendislik Özeti)
 
 | Modül | Model / Algoritma | Temel Çıktılar & Çapraz Bağlantı |
 |---|---|---|
@@ -79,11 +119,20 @@ Platform, çekirdek koda dokunmadan yeni illerin bağımsız eklenti olarak ekle
 
 ---
 
-## 4. Veri Şeffaflığı Matrisi (Gerçek vs. Hibrit Simülasyon)
+## 5. Otomatik SOLID Mimari Kapıları & Test Altyapısı
+
+Mimari bozulmayı önlemek için `backend/tests/unit/test_architecture_gates.py` ve `pyproject.toml` (Ruff) otomatik kontrol kapıları uygular:
+- `app/modules/` içinde sabit il ismi veya sabit koordinat sızıntısı yasaktır.
+- Router dosyaları ince delegasyon sınırında tutulur; iş mantığı `service.py` ve `engine/` içinde yer alır.
+- Toplam **87 otomatik backend testi** (68 unit & mimari kapı testi, 9 API sözleşme/izolasyon testi, 10 simülasyon karakterizasyon testi) ve frontend `tsc -b && vite build` doğrulaması sürekli çalışır.
+
+---
+
+## 6. Veri Şeffaflığı Matrisi (Gerçek vs. Hibrit Simülasyon)
 
 | Veri Katmanı | Kaynak | Tür |
 |---|---|---|
-| 3B Harita Altlığı & Binalar | OpenFreeMap / OpenStreetMap | **%100 Gerçek** |
+| 3B Harita Altlığı & Binalar (Tüm İlçeler) | OpenFreeMap / OpenStreetMap | **%100 Gerçek** |
 | 64 İlçe İdari Sınır Poligonları (39 İstanbul + 25 Ankara) | geoBoundaries TUR ADM2 (CC-BY 4.0) → PostGIS & Martin MVT | **%100 Gerçek** |
 | Anlık Hava Durumu & Enerji Yük Eşleşmesi | Open-Meteo Forecast API (Canlı, anahtarsız) | **%100 Gerçek** |
 | Anlık Hava Kalitesi (EAQI, PM2.5, PM10, NO2, O3) | Open-Meteo Air Quality API (Canlı, anahtarsız) | **%100 Gerçek** |

@@ -13,7 +13,7 @@
 
 *Built for municipal operations and urban engineering: When a main water transmission valve is shut off, which neighborhoods, streets, hospitals, and schools lose pressure? When roadwork closes an arterial corridor, which three alternate streets absorb the diverted traffic and lock up? When a 154 kV substation trips, how much load transfers across backup feeders and how does the failure cascade across all five urban domains?*
 
-*The platform is engineered as a **city-agnostic plugin core**, not a single-city demo. It ships out of the box with two fully isolated city packs — **Istanbul (34, 39 districts)** and **Ankara (06, 25 districts)** — and new cities can be added without modifying core code.*
+*The platform is engineered as a **city-agnostic SOLID modular monolith**, not a single-city demo. It ships out of the box with two fully isolated city packs — **Istanbul (34, 39 districts)** and **Ankara (06, 25 districts)** — and new cities can be added without modifying core backend or frontend code.*
 
 <br />
 
@@ -23,29 +23,31 @@
 
 ---
 
-## Modular Multi-City (`City-Pack`) Architecture
+## Modular Multi-City (`City-Pack`) & SOLID Architecture
 
-City data, boundaries, topologies, and simulation states are strictly decoupled from the core platform:
+City data, boundaries, skyline landmarks, presets, topologies, and simulation states are strictly decoupled from the core platform:
 
-- **Auto-Discovery Registry:** On startup, `backend/app/cities/*/pack.py` modules are discovered automatically, registering each city's camera presets, pilot districts, real administrative boundary polygons (`districts.geojson`), infrastructure networks, and crisis presets.
-- **Full Per-City Isolation (`CityEnginePool`):** Every registered city runs its own isolated `Water`, `Traffic`, `Energy`, `Health`, `Education`, and `Cascade` engine instances, scoped Redis state keys (`twin:sim:{city}:{domain}:state`), and city-tagged WebSocket and TimescaleDB streams. Running a crisis simulation in one city has zero effect on any other city.
+- **Auto-Discovery Registry:** On startup, `backend/app/cities/*/pack.py` modules are discovered automatically, registering each city's camera presets, `CityKpiProfile`, `CityGeographyPolicy`, pilot districts, 3D skyline `landmarks`, interactive `demo_presets`, real administrative boundary polygons (`districts.geojson`), infrastructure networks, and crisis presets.
+- **Full Per-City Isolation (`SimulationRegistry` & `CityEnginePool`):** Every registered city runs its own isolated `Water`, `Traffic`, `Energy`, `Health`, `Education`, and `Cascade` engine instances guarded by per-city `asyncio.Lock` concurrency controls, scoped Redis state keys (`twin:sim:{city}:{domain}:state`), and city-subscribed WebSocket and TimescaleDB streams. Running a crisis simulation in one city has zero effect on any other city.
+- **SOLID Bounded-Context Backend:** Simulation physics, state persistence, request orchestration, and HTTP routing are separated into small single-responsibility modules (`app/modules/{domain}/engine/`, `service.py`, thin `router.py`), enforced by automated `ruff` and `pytest` architectural gates (`backend/tests/unit/test_architecture_gates.py`).
+- **Modular Code-Split Frontend:** Driven by a declarative `MODULE_REGISTRY` (`frontend/src/modules/registry.ts`), sliced Zustand store (`store/slices/`) with automatic city-switch reset callbacks, reusable Deck.gl layer primitives (`map/deckPrimitives.ts`), shared Analytics UI kit (`EntityDataTable`, `ScenarioActionRow`, `DemandPresetSliderCard`), and lazy-loaded per-module `*MapBridge`, `*AnalyticsPanel`, `*ControlPopover`, and `*BottomBar` bundles (`~83 kB` gzipped main entry).
 - **Included City Packs:**
-  - **Istanbul (`34`):** 39 real ADM2 administrative district polygons, 3 pilot districts (Kadikoy, Besiktas, Fatih), ISKI/BEDAS/AYEDAS/IBB Open Data integration, and 4 multi-domain crisis drills.
-  - **Ankara (`06`):** 25 real ADM2 administrative district polygons, 2 pilot districts (Cankaya, Yenimahalle), ASKI/Baskent EDAS/EGO networks, and 2 capital-city crisis drills.
+  - **Istanbul (`34`):** All **39 real ADM2 administrative district polygons** with complete 39-district coverage across infrastructure networks and 3D buildings, 3 pilot districts (Kadikoy, Besiktas, Fatih), 38 skyline landmarks, ISKI/BEDAS/AYEDAS/IBB Open Data integration, and 4 multi-domain crisis drills.
+  - **Ankara (`06`):** All **25 real ADM2 administrative district polygons**, 2 pilot districts (Cankaya, Yenimahalle), 12 skyline landmarks, ASKI/Baskent EDAS/EGO networks, dynamic `Su (ASKI)` branding, and capital-city crisis drills.
 - **Adding a New City:** Follow the 4-step plugin guide in [docs/ADD_NEW_CITY.md](docs/ADD_NEW_CITY.md) to register a new province or city without touching core code.
 
 ---
 
 ## Key Capabilities
 
-- **Full-Screen 3D Geospatial Twin:** `MapLibre GL JS` + `Deck.gl` (interleaved WebGL) + `OpenFreeMap` 3D buildings, **64 real ADM2 district boundary polygons** (`geoBoundaries-TUR-ADM2`), and live **Martin PostGIS MVT** vector tiles.
+- **60 FPS 3D Geospatial Engine with Zoom LOD & Native MSAA Boundaries:** `MapLibre GL JS` + `Deck.gl` (interleaved WebGL) + `OpenFreeMap` 3D buildings, **64 real ADM2 district boundary polygons** (`geoBoundaries-TUR-ADM2`), native MapLibre MSAA district/neighborhood boundary rendering for crisp, tear-free panning, game-style **Zoom LOD (`LOD 0 Makro / LOD 1 Bolge / LOD 2 Sokak`)** with viewport `bbox` spatial culling, live **Martin PostGIS MVT** vector tiles, and a real-time `FPS / LOD` telemetry HUD (`Ctrl+Shift+P`).
 - **Five Live Infrastructure Simulation Engines + Cross-Module Cascade Orchestrator:**
   - **Water Network:** Directed hydraulic DAG pressure solver, valve throttling/closure (`0%–100%`), upstream-pressure-coupled pipe burst physics, 3D dam reservoir cylinder, affected neighborhood/street/hospital/school reporting, and 14-day **Open-Meteo Watershed Hydrology**.
   - **Traffic & Mobility:** FHWA BPR volume-delay model (`alpha = 0.15`, `beta = 4.0`), roadwork/accident/closure incidents, `k = 3` shortest-path diversion routing, animated 3D vehicle flow particles, rail transit corridors, and school-shuttle demand coupling.
   - **Energy Grid:** 154 kV / 34.5 kV feeder tree, substation fault simulation, automatic backup tie load transfer with cable thermal capacity and `0.92` power-factor constraints, plus hospital emergency generator fallback.
   - **Health & Emergency (112):** Live traffic-coupled 5/10/15-minute ambulance response isochrones (accounting for 1.2 min turnout time), ER patient surge simulation, and automatic overflow patient diversion above 96% occupancy.
   - **Education & Campus:** Interactive map placement for new primary schools, high schools, or libraries, 800 m / 2.2x catchment rings, overcrowding relief calculations for nearby schools, and morning/afternoon school shuttle rush-hour zones.
-  - **Cross-Module Crisis & What-If Comparison:** Coordinated 5-domain disaster drills, 5-axis risk radar, 3D cascade arcs, scenario save/replay (`POST /api/v1/scenarios/{id}/apply`), and side-by-side What-If comparison.
+  - **Cross-Module Crisis & What-If Comparison:** Coordinated 5-domain disaster drills, 5-axis risk radar, 3D cascade arcs, scenario save/replay (`POST /api/v1/scenarios/{id}/apply`), and side-by-side What-If comparison (`GET /api/v1/cascade/compare`).
 - **Zero-Cost Real-Time Open Data Feeds (Automatic for Every City):** Live **Open-Meteo** weather and energy-load coupling, **Open-Meteo Air Quality** (`EAQI`, `PM2.5`, `PM10`, `NO2`, `O3`), **Open-Meteo 14-Day Watershed Precipitation & Evapotranspiration**, **EMSC Seismic Portal** regional earthquake events, and CKAN Open Data portal discovery.
 - **4D Time-Machine:** 24-hour historical playback scrubber (`1x` / `2x`) powered by `TimescaleDB`, displaying hourly 5-domain KPI snapshots and animating 3D district columns through time.
 - **AI Command Copilot (Zero API Cost):** Deterministic natural-language command parser that dynamically inspects the active city's valves, roads, substations, hospitals, and crisis presets to execute live simulations and export downloadable Markdown executive briefings.
@@ -96,7 +98,7 @@ On first boot, all registered `City-Pack` datasets and real ADM2 PostGIS distric
 
 | Service | URL | Description |
 |---|---|---|
-| **Web Command Center** | `http://localhost:3000` | Main 3D application, WebSocket stream, and MVT proxy via Nginx |
+| **Web Command Center** | `http://localhost:3000` | Main 3D application, city-scoped WebSocket stream, and MVT proxy via Nginx |
 | **FastAPI OpenAPI / Swagger** | `http://localhost:8000/docs` | Interactive REST API documentation |
 | **Martin PostGIS MVT** | `http://localhost:3001/catalog` | Live PostGIS vector tile catalog |
 
@@ -106,23 +108,33 @@ On first boot, all registered `City-Pack` datasets and real ADM2 PostGIS distric
 
 | Layer | Technologies |
 |---|---|
-| **3D Map & Visualization** | MapLibre GL JS 5, Deck.gl 9 (`GeoJsonLayer`, `ColumnLayer`, `TripsLayer`, `ArcLayer`, `MVTLayer`), React Three Fiber, Apache ECharts 5, TanStack Table 8 |
-| **Frontend** | React 19, TypeScript 5, Vite 6, Tailwind CSS v4, Zustand, TanStack Query |
-| **Backend & Simulation** | Python 3.12, FastAPI (SOLID bounded-context routers & services), SQLAlchemy 2 (Async), GeoAlchemy2, NetworkX, Shapely, HTTPX |
-| **Database & Real-Time** | PostgreSQL 16 + PostGIS + TimescaleDB (`timescaledb-ha:pg16-all`), Redis 7 (Pub/Sub & Cache), Martin MVT Tile Server, Nginx |
+| **3D Map & Visualization** | MapLibre GL JS 5 (Native MSAA Boundaries + 3D Buildings), Deck.gl 9 (`ColumnLayer`, `PathLayer`, `TripsLayer`, `ArcLayer`, `ScatterplotLayer`, `MVTLayer`), React Three Fiber, Apache ECharts 5, TanStack Table 8 |
+| **Frontend** | React 19, TypeScript 5, Vite 6 (Lazy Module Splitting), Tailwind CSS v4, Zustand (Sliced Store), TanStack Query |
+| **Backend & Simulation** | Python 3.12, FastAPI (SOLID Bounded-Context Routers, Services & Engines), SQLAlchemy 2 (Async), GeoAlchemy2, NetworkX, Shapely, HTTPX, Ruff, Pytest |
+| **Database & Real-Time** | PostgreSQL 16 + PostGIS + TimescaleDB (`timescaledb-ha:pg16-all`), Redis 7 (Pub/Sub & Scoped Sim State), Martin MVT Tile Server, Nginx |
 | **Open Data Sources** | OpenFreeMap, geoBoundaries TUR ADM2, Open-Meteo (Weather, Air Quality, 14-Day Hydrology), EMSC Seismic Portal, CKAN Open Data Portals |
 
 ---
 
-## Automated Tests
+## Automated Tests & Architecture Gates
 
-Run the backend API contract, physics validation, ADM2 polygon, and cross-city isolation test suite:
+Run the full backend lint, unit/physics/SOLID architecture gates, API contract, and characterization test suites:
 
 ```bash
+# Static lint checks (Ruff)
+docker compose exec -T backend ruff check app tests
+
+# Unit tests + solver physics + SOLID architecture gates (68 tests)
+docker compose exec -T backend pytest -q tests/unit
+
+# API contract, ADM2 polygon & cross-city isolation tests (9 tests)
 docker compose exec -T backend python3 -m unittest -v tests/test_contracts.py
+
+# Simulation characterization regression suite (10 tests)
+docker compose exec -T backend pytest -q tests/test_characterization.py
 ```
 
-Verify frontend TypeScript compilation and production bundle build:
+Verify frontend TypeScript compilation and lazy-split production bundle build:
 
 ```bash
 cd frontend && npm ci && npm run build
@@ -132,8 +144,8 @@ cd frontend && npm ci && npm run build
 
 ## Documentation
 
-- [System Architecture & Data Transparency Matrix](docs/ARCHITECTURE.md) — 7-container topology, multi-city isolation design, simulation models, and real vs. hybrid data inventory
-- [Adding a New City (`CityPack`) Guide](docs/ADD_NEW_CITY.md) — 4-step developer guide for plugging in a new city without modifying core code
-- [REST & WebSocket API Reference](docs/API.md) — Complete `/api/v1` endpoint and WebSocket event specification
-- [Contributing Guide](CONTRIBUTING.md) — Local development workflow and PR checklist
+- [System Architecture & Data Transparency Matrix](docs/ARCHITECTURE.md) — 7-container topology, SOLID backend/frontend modular design, Zoom LOD & MSAA rendering, simulation models, and real vs. hybrid data inventory
+- [Adding a New City (`CityPack`) Guide](docs/ADD_NEW_CITY.md) — 4-step developer guide for plugging in a new city with landmarks and presets without modifying core code
+- [REST & WebSocket API Reference](docs/API.md) — Complete `/api/v1` endpoint, spatial LOD query parameter, and city-scoped WebSocket specification
+- [Contributing Guide](CONTRIBUTING.md) — Local development workflow, SOLID architecture rules, and PR checklist
 - [License](LICENSE) — MIT License
