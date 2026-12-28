@@ -1,12 +1,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { MapHoverTooltip } from './MapHoverTooltip';
-import { BuildingInspectorCard } from '../components/hud/BuildingInspectorCard';
 import { IDLE_MODULE_LAYER_STATE, type ModuleLayerState } from './mapAdapterTypes';
 import { useMapLibreInstance } from './hooks/useMapLibreInstance';
 import { useNativeBoundaryLayers } from './hooks/useNativeBoundaryLayers';
 import { useBaseDeckLayers } from './hooks/useBaseDeckLayers';
 import { useDeckAnimationLoop } from './hooks/useDeckAnimationLoop';
-import { useBuildingInspector } from './hooks/useBuildingInspector';
 import { getDomainModule } from '../modules/registry';
 import { useCommandStore } from '../store/useCommandStore';
 import type {
@@ -107,13 +105,6 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     setMapCursor,
   });
 
-  const { inspectedBuilding, clearInspectedBuilding } = useBuildingInspector({
-    mapRef,
-    overlayRef,
-    mapReady,
-    isCrosshairActive,
-  });
-
   useDeckAnimationLoop({
     mapRef,
     overlayRef,
@@ -159,11 +150,6 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
       )}
 
       {moduleState.banner}
-
-      <BuildingInspectorCard
-        building={inspectedBuilding}
-        onClose={clearInspectedBuilding}
-      />
 
       <MapHoverTooltip />
     </div>

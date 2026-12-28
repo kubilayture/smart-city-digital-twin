@@ -15,7 +15,6 @@ Tüm REST uç noktaları `http://localhost:3000/api/v1` (veya doğrudan `http://
 | `GET` | `/api/v1/overview/kpis?city=...` | Aktif il için 5-modül canlı KPI özeti ve toplamlar |
 | `GET` | `/api/v1/geo/districts?city=...&zoom=...&bbox=...` | İlçelerin gerçek ADM2 PostGIS GeoJSON sınırları (zoom'a göre dinamik LOD geometri sadeleştirme + ETag) |
 | `GET` | `/api/v1/geo/pilot/{slug}?city=...` | Seçili ilçenin mahalle GeoJSON verileri |
-| `GET` | `/api/v1/geo/reverse?lat=...&lng=...` | Tıklanan 3B bina için Redis önbellekli (24s TTL, 1 req/sn) OpenStreetMap Nominatim ters coğrafi kodlama (cadde, kapı no, mahalle, ilçe) |
 | `GET` | `/api/v1/telemetry/history?domain=...&hours=24&city=...` | TimescaleDB zaman serisi geçmişi |
 | `GET` | `/api/v1/telemetry/timeline?hours=24&city=...` | **4D Zaman Makinesi** için birleşik 5-modül saatlik oynatma kesitleri |
 | `GET` | `/tiles/districts/{z}/{x}/{y}` | **Martin PostGIS MVT** canlı protobuf vektör karoları |

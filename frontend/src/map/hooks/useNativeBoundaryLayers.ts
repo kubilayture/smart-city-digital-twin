@@ -283,27 +283,13 @@ export function useNativeBoundaryLayers({
 
     const handleDistrictClick = (ev: maplibregl.MapMouseEvent) => {
       if (interactionFlagsRef.current.isCrosshairModeActive) return;
-      // At street-level 3D building zoom, never yank the camera back out to district overview
+      // At street-level zoom, avoid accidentally jumping back out to district overview
       if (map.getZoom() >= 13.5) return;
       try {
         const picked = overlayRef.current?.pickObject({ x: ev.point.x, y: ev.point.y, radius: 5 });
         if (picked?.object) return;
       } catch {
-        // continue to building / district selection
-      }
-      // When clicking near a 3D building at transition zoom (13.0..13.5), let the Building Inspector handle it
-      const buildingLayers = ['buildings-3d-roofs', 'buildings-3d-body'].filter((id) =>
-        Boolean(map.getLayer(id)),
-      );
-      if (buildingLayers.length > 0 && map.getZoom() >= 13.0) {
-        const bldgHits = map.queryRenderedFeatures(
-          [
-            [ev.point.x - 6, ev.point.y - 6],
-            [ev.point.x + 6, ev.point.y + 6],
-          ],
-          { layers: buildingLayers },
-        );
-        if (bldgHits.length > 0) return;
+        // continue to district selection
       }
       if (!map.getLayer('twin-districts-fill')) return;
       const hits = map.queryRenderedFeatures(ev.point, { layers: ['twin-districts-fill'] });
