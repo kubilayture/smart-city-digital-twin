@@ -33,7 +33,6 @@ export function TopHudBar({ ibbStatus, weather, seismic }: TopHudBarProps) {
   const cameraPresetId = useCommandStore((s) => s.cameraTarget.presetId);
   const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
   const flyToPreset = useCommandStore((s) => s.flyToPreset);
-  const flyToTarget = useCommandStore((s) => s.flyToTarget);
   const wsStatus = useCommandStore((s) => s.wsStatus);
   const alerts = useCommandStore((s) => s.alerts);
   const alertsDrawerOpen = useCommandStore((s) => s.alertsDrawerOpen);
@@ -107,26 +106,12 @@ export function TopHudBar({ ibbStatus, weather, seismic }: TopHudBarProps) {
           )}
         </div>
 
-        {/* Dynamic Camera Quick Presets & Iconic 3D Landmarks */}
+        {/* Dynamic Camera Quick Presets */}
         <CameraPresetControl
           activeCity={activeCity}
           cameraPresetId={cameraPresetId}
           selectedDistrictSlug={selectedDistrictSlug}
           onSelectPreset={flyToPreset}
-          onSelectLandmark={(lm) => {
-            const isBridge =
-              lm.archetype === 'bridge' || lm.archetype === 'bridge_aframe' || Boolean(lm.span_m);
-            const isTallTower = (lm.height ?? lm.height_m ?? 0) >= 240;
-            flyToTarget({
-              lng: lm.lng,
-              lat: lm.lat,
-              zoom: isBridge ? 14.45 : isTallTower ? 14.95 : 15.85,
-              pitch: 62,
-              bearing: isBridge ? (lm.bearing ?? 30) - 22 : -22,
-              duration: 1350,
-              presetId: `lm:${lm.name}`,
-            });
-          }}
         />
 
         {/* Live Telemetry & System Indicators */}

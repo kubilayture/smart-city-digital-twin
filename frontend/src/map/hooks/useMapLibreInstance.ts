@@ -6,9 +6,7 @@ import { CAMERA_PRESETS } from '../cameraPresets';
 import { clearMapHoverTooltipKinds } from '../tooltipStore';
 import { getMapBoundsTuple } from '../mapGeometry';
 import { ensureProceduralBuildingLayers } from '../proceduralFacades';
-import { IconicLandmarks3DLayer } from '../iconicLandmarks3D';
 import { useCommandStore } from '../../store/useCommandStore';
-import { getActiveCityManifest } from '../../store/slices/citySlice';
 import {
   computeLodWithHysteresis,
   expandAndQuantizeBbox,
@@ -157,7 +155,6 @@ export function useMapLibreInstance(
 ): MapLibreInstanceResult {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
-  const landmarksLayerRef = useRef<IconicLandmarks3DLayer | null>(null);
   const lastLodRef = useRef<ViewportLod>(0);
   const lastPaddedBboxRef = useRef<ViewportBbox | null>(null);
   const isDraggingRef = useRef<boolean>(false);
@@ -167,7 +164,6 @@ export function useMapLibreInstance(
   const [mapReady, setMapReady] = useState(false);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
 
-  const activeCity = useCommandStore(getActiveCityManifest);
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
   const cameraTarget = useCommandStore((s) => s.cameraTarget);
   const cameraNonce = useCommandStore((s) => s.cameraNonce);
@@ -343,24 +339,12 @@ export function useMapLibreInstance(
     });
   }, [cameraTarget, cameraNonce]);
 
-  // Apply procedural architectural facades, dynamic lighting & iconic 3D landmark meshes
+  // Apply procedural architectural facades, solid roof caps & dynamic atmosphere lighting
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings);
-
-    const landmarks = activeCity.landmarks ?? [];
-    if (!landmarksLayerRef.current) {
-      const layer = new IconicLandmarks3DLayer(landmarks, mapThemeMode, show3DBuildings);
-      landmarksLayerRef.current = layer;
-      if (!map.getLayer(layer.id)) {
-        const beforeLabels = map.getLayer('place-neighbourhood') ? 'place-neighbourhood' : undefined;
-        map.addLayer(layer, beforeLabels);
-      }
-    } else {
-      landmarksLayerRef.current.update(landmarks, mapThemeMode, show3DBuildings);
-    }
-  }, [show3DBuildings, mapThemeMode, activeCity.landmarks, mapReady]);
+  }, [show3DBuildings, mapThemeMode, mapReady]);
 
   return {
     mapRef,

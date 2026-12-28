@@ -14,7 +14,6 @@ import type {
   LiveSeismicEvent,
   LiveSeismicResponse,
   PilotFeatureCollection,
-  SkylineLandmark,
 } from '../../types';
 
 const DISTRICT_TOOLTIP_KINDS = ['district'] as const;
@@ -273,55 +272,6 @@ export function useBaseDeckLayers({
             fontWeight: 700,
             billboard: true,
             pickable: false,
-          }),
-        );
-      }
-    }
-
-    // Subtle clickable golden labels for iconic 3D landmarks so users can spot & fly to them
-    if (show3DBuildings && viewportZoom >= 10.6 && activeCity?.landmarks?.length) {
-      const iconicItems = activeCity.landmarks.filter(
-        (lm) => lm.iconic && Number.isFinite(lm.lng) && Number.isFinite(lm.lat),
-      );
-      if (iconicItems.length > 0) {
-        baseLayers.push(
-          new TextLayer<SkylineLandmark>({
-            id: 'iconic-landmark-labels',
-            data: iconicItems,
-            pickable: true,
-            billboard: true,
-            getPosition: (lm) => [lm.lng, lm.lat, Math.max(70, (lm.height ?? lm.height_m ?? 90) + 32)],
-            getText: (lm) => lm.name,
-            getSize: viewportZoom >= 13.5 ? 12 : 10.5,
-            sizeUnits: 'pixels',
-            getColor: [253, 230, 138, 240],
-            background: true,
-            getBackgroundColor: [6, 13, 26, 195],
-            getBorderColor: [245, 158, 11, 165],
-            getBorderWidth: 1,
-            backgroundPadding: [6, 3, 6, 3],
-            fontFamily: 'Inter, system-ui, sans-serif',
-            fontWeight: 600,
-            characterSet: 'auto',
-            onHover: (info: PickingInfo<SkylineLandmark>) => {
-              setMapCursor(Boolean(info.object));
-            },
-            onClick: (info: PickingInfo<SkylineLandmark>) => {
-              const lm = info.object;
-              if (!lm) return;
-              const isBridge =
-                lm.archetype === 'bridge' || lm.archetype === 'bridge_aframe' || Boolean(lm.span_m);
-              const isTallTower = (lm.height ?? lm.height_m ?? 0) >= 240;
-              flyToTarget({
-                lng: lm.lng,
-                lat: lm.lat,
-                zoom: isBridge ? 14.45 : isTallTower ? 14.95 : 15.85,
-                pitch: 62,
-                bearing: isBridge ? (lm.bearing ?? 30) - 22 : -22,
-                duration: 1200,
-                presetId: `lm:${lm.name}`,
-              });
-            },
           }),
         );
       }
