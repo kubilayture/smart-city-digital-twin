@@ -117,7 +117,7 @@ export function useNativeBoundaryLayers({
             slug,
             _fillColor: fillColor,
             _fillOpacity: fillOpacity,
-            _hoverFillOpacity: isStreetBuildingZoom ? 0.16 : 0.34,
+            _hoverFillOpacity: isStreetBuildingZoom ? 0.06 : 0.3,
             _lineColor: isSelected ? '#7dd3fc' : isPilot ? '#22d3ee' : `rgb(${r}, ${g}, ${b})`,
             _lineOpacity: isSelected
               ? 0.94
@@ -143,8 +143,8 @@ export function useNativeBoundaryLayers({
     if (neighborhoodSource) {
       const nextNbMap = new Map<string, PilotNeighborhoodProperties>();
       if ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length) {
-        const nbFillOpacity = isNetworkOverlayMode ? 0.035 : isStreetBuildingZoom ? 0.055 : 0.1;
-        const nbHoverOpacity = isNetworkOverlayMode ? 0.08 : isStreetBuildingZoom ? 0.16 : 0.24;
+        const nbFillOpacity = isNetworkOverlayMode ? 0.03 : isStreetBuildingZoom ? 0.03 : 0.09;
+        const nbHoverOpacity = isNetworkOverlayMode ? 0.06 : isStreetBuildingZoom ? 0.08 : 0.22;
         const nbLineOpacity = isNetworkOverlayMode ? 0.45 : 0.8;
 
         const styledNeighborhoods = pilotNeighborhoods.features.map((f, idx) => {

@@ -41,8 +41,12 @@ export interface SkylineLandmark {
   height_m?: number;
   radius?: number;
   radius_m?: number;
+  span_m?: number;
+  bearing?: number;
   color?: [number, number, number];
   landmark?: boolean;
+  iconic?: boolean;
+  archetype?: string;
 }
 
 export interface CityDemoIncidentPreset {

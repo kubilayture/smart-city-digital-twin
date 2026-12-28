@@ -24,7 +24,11 @@ const NEIGHBORHOOD_TOOLTIP_KINDS = ['neighborhood'] as const;
 
 function addNativeBoundarySourcesAndLayers(map: maplibregl.Map): void {
   const emptyCollection: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
-  const beforeBuildings = map.getLayer('buildings-3d') ? 'buildings-3d' : undefined;
+  const beforeRoads = map.getLayer('roads-minor')
+    ? 'roads-minor'
+    : map.getLayer('buildings-3d')
+      ? 'buildings-3d'
+      : undefined;
   const beforeLabels = map.getLayer('place-neighbourhood') ? 'place-neighbourhood' : undefined;
 
   if (!map.getSource('twin-districts')) {
@@ -56,7 +60,7 @@ function addNativeBoundarySourcesAndLayers(map: maplibregl.Map): void {
           'fill-antialias': true,
         },
       },
-      beforeBuildings,
+      beforeRoads,
     );
   }
 
@@ -77,7 +81,7 @@ function addNativeBoundarySourcesAndLayers(map: maplibregl.Map): void {
           'fill-antialias': true,
         },
       },
-      beforeBuildings,
+      beforeRoads,
     );
   }
 

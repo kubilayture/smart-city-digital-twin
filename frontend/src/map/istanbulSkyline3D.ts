@@ -33,20 +33,19 @@ function getOrBuildSkylinePrisms(
   for (let i = 0; i < landmarks.length; i += 1) {
     const lm = landmarks[i];
     if (!Number.isFinite(lm.lng) || !Number.isFinite(lm.lat)) continue;
+    // Skip hero/iconic landmarks so generic cyan prisms never bury detailed Three.js 3D models
+    if (lm.iconic || lm.landmark || Boolean(lm.archetype)) continue;
     const rawH = lm.height ?? lm.height_m ?? 140;
     const rawR = lm.radius ?? lm.radius_m ?? 48;
-    const isLm = lm.landmark !== false;
     prisms.push({
       id: `lm-${citySlug}-${i}`,
       position: [lm.lng, lm.lat],
-      height: rawH * 4.2,
+      height: rawH * 2.4,
       radius: rawR,
       color: lm.color
-        ? [lm.color[0], lm.color[1], lm.color[2], 235]
-        : isLm
-          ? [115, 204, 255, 235]
-          : [64, 138, 206, 215],
-      isLandmark: isLm,
+        ? [lm.color[0], lm.color[1], lm.color[2], 220]
+        : [58, 126, 194, 195],
+      isLandmark: false,
     });
   }
 
