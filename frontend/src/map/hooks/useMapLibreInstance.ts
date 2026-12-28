@@ -6,6 +6,7 @@ import { CAMERA_PRESETS } from '../cameraPresets';
 import { clearMapHoverTooltipKinds } from '../tooltipStore';
 import { getMapBoundsTuple } from '../mapGeometry';
 import { ensureProceduralBuildingLayers } from '../proceduralFacades';
+import { syncMapTerrain, TERRAIN_DEM_SOURCE_ID } from '../terrainManager';
 import { useCommandStore } from '../../store/useCommandStore';
 import {
   computeLodWithHysteresis,
@@ -147,6 +148,7 @@ export interface MapLibreInstanceResult {
   hoveredDistrictIdRef: RefObject<string | number | null>;
   hoveredNeighborhoodIdRef: RefObject<string | number | null>;
   mapReady: boolean;
+  terrainRevision: number;
   tileNotice: string | null;
 }
 
@@ -162,18 +164,25 @@ export function useMapLibreInstance(
   const hoveredNeighborhoodIdRef = useRef<string | number | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
+  const [terrainRevision, setTerrainRevision] = useState(0);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
+  const terrainNeedsSyncRef = useRef<boolean>(true);
+  const show3DTerrainRef = useRef<boolean>(true);
 
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
   const cameraTarget = useCommandStore((s) => s.cameraTarget);
   const cameraNonce = useCommandStore((s) => s.cameraNonce);
   const mapThemeMode = useCommandStore((s) => s.mapThemeMode);
   const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
+  const show3DTerrain = useCommandStore((s) => s.show3DTerrain);
   const setViewportLodState = useCommandStore((s) => s.setViewportLodState);
+
+  show3DTerrainRef.current = show3DTerrain;
 
   useEffect(() => {
     lastLodRef.current = 0;
     lastPaddedBboxRef.current = null;
+    terrainNeedsSyncRef.current = true;
   }, [activeCitySlug]);
 
   useEffect(() => {
@@ -200,6 +209,31 @@ export function useMapLibreInstance(
     let lastZoomThrottleTs = 0;
     let zoomTrailingTimer: number | null = null;
     let moveEndDebounceTimer: number | null = null;
+    let terrainBumpTimer: number | null = null;
+
+    const scheduleTerrainElevationRefresh = (delayMs = 220) => {
+      if (!show3DTerrainRef.current || isDraggingRef.current) return;
+      if (terrainBumpTimer !== null) window.clearTimeout(terrainBumpTimer);
+      terrainBumpTimer = window.setTimeout(() => {
+        terrainBumpTimer = null;
+        if (!show3DTerrainRef.current || isDraggingRef.current) return;
+        const c = map.getCenter();
+        const qElev = map.queryTerrainElevation([c.lng, c.lat]);
+        const tElev = (map as unknown as { transform?: { elevation?: number } }).transform?.elevation;
+        // MapLibre v5 can leave transform.elevation stale after an async city flyTo before DEM tiles
+        // decode (e.g. -31m from Istanbul Sea -> Ankara +1458m plateau). Re-clamp center elevation cleanly.
+        if (
+          !map.isMoving() &&
+          typeof qElev === 'number' &&
+          Number.isFinite(qElev) &&
+          Math.abs((typeof tElev === 'number' ? tElev : 0) - Math.max(0, qElev)) > 35 &&
+          typeof map.setCenterElevation === 'function'
+        ) {
+          map.setCenterElevation(Math.max(0, qElev));
+        }
+        setTerrainRevision((r) => r + 1);
+      }, delayMs);
+    };
 
     const commitViewportState = (fromMoveEnd: boolean) => {
       const zoom = Math.round(map.getZoom() * 100) / 100;
@@ -247,11 +281,31 @@ export function useMapLibreInstance(
     };
 
     const handleMoveEnd = () => {
+      terrainNeedsSyncRef.current = true;
       if (moveEndDebounceTimer !== null) window.clearTimeout(moveEndDebounceTimer);
       moveEndDebounceTimer = window.setTimeout(() => {
         moveEndDebounceTimer = null;
         commitViewportState(true);
+        scheduleTerrainElevationRefresh(140);
       }, 180);
+    };
+
+    const handleSourceData = (ev: maplibregl.MapSourceDataEvent) => {
+      if (
+        show3DTerrainRef.current &&
+        ev.sourceId === TERRAIN_DEM_SOURCE_ID &&
+        (ev.isSourceLoaded || Boolean((ev as { tile?: unknown }).tile))
+      ) {
+        terrainNeedsSyncRef.current = true;
+        scheduleTerrainElevationRefresh(240);
+      }
+    };
+
+    const handleIdle = () => {
+      if (show3DTerrainRef.current && terrainNeedsSyncRef.current) {
+        terrainNeedsSyncRef.current = false;
+        scheduleTerrainElevationRefresh(80);
+      }
     };
 
     const clearNativeHoverStates = () => {
@@ -289,9 +343,14 @@ export function useMapLibreInstance(
     map.on('pitchend', handleInteractionEnd);
     map.on('zoom', handleZoom);
     map.on('moveend', handleMoveEnd);
+    map.on('sourcedata', handleSourceData);
+    map.on('idle', handleIdle);
 
     map.on('error', (ev) => {
       const msg = ev?.error?.message || '';
+      if (msg.includes('elevation-tiles-prod')) {
+        return;
+      }
       if (msg.includes('openfreemap') || msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
         setTileNotice('Çevrimdışı vektör harita modu — 3B ilçe katmanları aktif');
       }
@@ -303,6 +362,7 @@ export function useMapLibreInstance(
     return () => {
       if (zoomTrailingTimer !== null) window.clearTimeout(zoomTrailingTimer);
       if (moveEndDebounceTimer !== null) window.clearTimeout(moveEndDebounceTimer);
+      if (terrainBumpTimer !== null) window.clearTimeout(terrainBumpTimer);
       map.off('dragstart', handleInteractionStart);
       map.off('rotatestart', handleInteractionStart);
       map.off('pitchstart', handleInteractionStart);
@@ -311,6 +371,8 @@ export function useMapLibreInstance(
       map.off('pitchend', handleInteractionEnd);
       map.off('zoom', handleZoom);
       map.off('moveend', handleMoveEnd);
+      map.off('sourcedata', handleSourceData);
+      map.off('idle', handleIdle);
       try {
         map.removeControl(overlay as unknown as maplibregl.IControl);
       } catch {
@@ -339,12 +401,15 @@ export function useMapLibreInstance(
     });
   }, [cameraTarget, cameraNonce]);
 
-  // Apply procedural architectural facades, solid roof caps & dynamic atmosphere lighting
+  // Apply architectural 3D building shading, 3D DEM terrain/hillshade & dynamic atmosphere lighting
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    syncMapTerrain(map, mapThemeMode, show3DTerrain);
     ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings);
-  }, [show3DBuildings, mapThemeMode, mapReady]);
+    terrainNeedsSyncRef.current = true;
+    setTerrainRevision((r) => r + 1);
+  }, [show3DBuildings, show3DTerrain, mapThemeMode, mapReady]);
 
   return {
     mapRef,
@@ -353,6 +418,7 @@ export function useMapLibreInstance(
     hoveredDistrictIdRef,
     hoveredNeighborhoodIdRef,
     mapReady,
+    terrainRevision,
     tileNotice,
   };
 }

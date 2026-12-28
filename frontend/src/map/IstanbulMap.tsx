@@ -30,6 +30,7 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
   const [moduleState, setModuleState] = useState<ModuleLayerState>(IDLE_MODULE_LAYER_STATE);
 
   const activeModule = useCommandStore((s) => s.activeModule);
+  const show3DTerrain = useCommandStore((s) => s.show3DTerrain);
   const viewportLod = useCommandStore((s) => s.viewportLod);
   const viewportZoom = useCommandStore((s) => s.viewportZoom);
 
@@ -45,6 +46,7 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     hoveredDistrictIdRef,
     hoveredNeighborhoodIdRef,
     mapReady,
+    terrainRevision,
     tileNotice,
   } = useMapLibreInstance(containerRef);
 
@@ -104,8 +106,11 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
   });
 
   useDeckAnimationLoop({
+    mapRef,
     overlayRef,
     mapReady,
+    show3DTerrain,
+    terrainRevision,
     baseLayers,
     nativeLayersCount,
     nativeEntitiesCount,
