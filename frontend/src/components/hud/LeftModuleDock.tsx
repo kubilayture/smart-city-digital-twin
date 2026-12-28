@@ -16,7 +16,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCommandStore } from '../../store/useCommandStore';
-import { cn, MODULE_CONFIGS } from '../../lib/utils';
+import { getActiveCityManifest } from '../../store/slices/citySlice';
+import { cn, getModuleLabel, MODULE_CONFIGS } from '../../lib/utils';
 import type { ModuleId } from '../../types';
 
 const MODULE_ITEMS: { id: ModuleId; icon: typeof Activity }[] = [
@@ -30,6 +31,7 @@ const MODULE_ITEMS: { id: ModuleId; icon: typeof Activity }[] = [
 ];
 
 export function LeftModuleDock() {
+  const activeCity = useCommandStore(getActiveCityManifest);
   const activeModule = useCommandStore((s) => s.activeModule);
   const setActiveModule = useCommandStore((s) => s.setActiveModule);
   const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
@@ -82,7 +84,9 @@ export function LeftModuleDock() {
                 className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:scale-110"
                 style={{ color: active ? cfg.colorHex : undefined }}
               />
-              <span className="hidden pr-1 md:inline">{cfg.label}</span>
+              <span className="hidden pr-1 md:inline">
+                {getModuleLabel(id, activeCity.branding.water_agency)}
+              </span>
             </button>
           );
         })}

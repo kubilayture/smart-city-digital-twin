@@ -5,6 +5,7 @@ import { LocalSceneCanvas } from '../../components/three/LocalSceneCanvas';
 import * as THREE from 'three';
 import { GraduationCap } from 'lucide-react';
 import { formatNumber } from '../../lib/utils';
+import { useCommandStore } from '../../store/useCommandStore';
 import {
   getClassSizeColorHex,
   RUSH_HOUR_META,
@@ -198,6 +199,9 @@ export function EducationCore3D({
   summary,
   rushHourMode = 'normal',
 }: EducationCore3DProps) {
+  const activeCityName = useCommandStore(
+    (s) => s.cities.find((c) => c.slug === s.activeCitySlug)?.name ?? 'Şehir',
+  );
   const avgClassSize = safeNum(summary?.avg_students_per_classroom, 0);
   const overloadedCount = safeNum(summary?.overloaded_schools_count, 0);
   const placedCount = safeNum(summary?.placed_facilities_count, 0);
@@ -222,7 +226,7 @@ export function EducationCore3D({
               ? `${placedCount} Yeni Tesis • ${formatNumber(relievedStudents)} Rahatlayan Öğrenci`
               : rushHourMode !== 'normal'
                 ? `${rushMeta.label} • ${formatNumber(activeShuttles)} Okul Servisi`
-                : 'İstanbul Okul Kapasitesi & Erişilebilirlik İkizi'}
+                : `${activeCityName} Okul Kapasitesi & Erişilebilirlik İkizi`}
           </div>
         </div>
 

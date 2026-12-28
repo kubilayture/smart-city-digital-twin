@@ -5,6 +5,7 @@ import { LocalSceneCanvas } from '../../components/three/LocalSceneCanvas';
 import * as THREE from 'three';
 import { HeartPulse } from 'lucide-react';
 import { formatNumber } from '../../lib/utils';
+import { useCommandStore } from '../../store/useCommandStore';
 import { getErOccupancyColorHex, safeFixed, safeNum } from './utils';
 import type { HealthSummary } from './types';
 
@@ -180,6 +181,9 @@ interface HealthCore3DProps {
 }
 
 export function HealthCore3D({ summary, trafficSpeedFactor }: HealthCore3DProps) {
+  const activeCityName = useCommandStore(
+    (s) => s.cities.find((c) => c.slug === s.activeCitySlug)?.name ?? 'Şehir',
+  );
   const avgEr = safeNum(summary?.avg_er_occupancy_pct, 0);
   const avgIcu = safeNum(summary?.avg_icu_occupancy_pct, 0);
   const freeErBeds = safeNum(summary?.free_er_beds, 0);
@@ -203,7 +207,7 @@ export function HealthCore3D({ summary, trafficSpeedFactor }: HealthCore3DProps)
           <div className="mt-0.5 truncate text-xs font-semibold text-slate-100">
             {hasDiversions
               ? `${divertingCount} Hastane Sevk • ${activeDiversions} Aktif Sevk Arkı`
-              : 'İstanbul 112 & Acil Servis Kapasite Nabzı'}
+              : `${activeCityName} 112 & Acil Servis Kapasite Nabzı`}
           </div>
         </div>
 

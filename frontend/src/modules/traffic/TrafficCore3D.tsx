@@ -5,6 +5,7 @@ import { LocalSceneCanvas } from '../../components/three/LocalSceneCanvas';
 import * as THREE from 'three';
 import { Gauge } from 'lucide-react';
 import { formatNumber } from '../../lib/utils';
+import { useCommandStore } from '../../store/useCommandStore';
 import { getCongestionColorHex } from './utils';
 import type { TrafficSummary } from './types';
 
@@ -175,6 +176,9 @@ interface TrafficCore3DProps {
 }
 
 export function TrafficCore3D({ summary, demandMultiplier }: TrafficCore3DProps) {
+  const activeCityName = useCommandStore(
+    (s) => s.cities.find((c) => c.slug === s.activeCitySlug)?.name ?? 'Şehir',
+  );
   const avgSpeed = summary?.avg_speed_kmh ?? 42.5;
   const baselineSpeed = summary?.baseline_avg_speed_kmh ?? 48.0;
   const congestionIdx = summary?.congestion_index ?? 38;
@@ -195,7 +199,7 @@ export function TrafficCore3D({ summary, demandMultiplier }: TrafficCore3DProps)
           <div className="mt-0.5 truncate text-xs font-semibold text-slate-100">
             {activeIncidents > 0
               ? `${activeIncidents} Aktif Yol Olayı • Yönlendirme Devrede`
-              : 'İstanbul Pilot Koridor Akış Dengesi'}
+              : `${activeCityName} Pilot Koridor Akış Dengesi`}
           </div>
         </div>
 

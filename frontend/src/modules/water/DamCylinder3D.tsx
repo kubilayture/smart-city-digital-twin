@@ -350,7 +350,9 @@ export function DamCylinder3D({ damsData }: DamCylinder3DProps) {
               %{fillPct.toFixed(1)}
             </div>
             <div className="mt-1 text-[10px] text-slate-400">
-              {selectedDam ? `${selectedDam.side === 'europe' ? 'Avrupa' : selectedDam.side === 'asia' ? 'Anadolu' : selectedDam.side} Yakası` : '7 Baraj Ağırlıklı Ortalama'}
+              {selectedDam
+                ? `${selectedDam.side === 'europe' ? 'Avrupa' : selectedDam.side === 'asia' ? 'Anadolu' : selectedDam.side} Yakası`
+                : `${dams.length || 0} Baraj Ağırlıklı Ortalama`}
             </div>
           </div>
 

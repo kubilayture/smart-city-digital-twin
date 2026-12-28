@@ -11,6 +11,7 @@ import {
   createWeakCache,
   DEFAULT_LOOP_LENGTH,
   LOD_TRIP_CAPS,
+  sanitizeCoords,
 } from '../../map/deckPrimitives';
 import type {
   ActiveTrafficIncident,
@@ -234,18 +235,27 @@ export function buildTrafficStaticLayers({
   const incidents = network?.active_incidents ?? [];
   const gridlocked = network?.gridlocked_streets ?? [];
 
-  if (showTransitLines && transitLines.length > 0) {
+  const validTransitLines = transitLines.filter(
+    (line) => sanitizeCoords(line.coordinates).length >= 2,
+  );
+  if (showTransitLines && validTransitLines.length > 0) {
     transitLayers.push(
       ...createGlowPathPair<TransitLine>({
         glowId: 'traffic-transit-glow',
         coreId: 'traffic-transit-lines',
-        data: transitLines,
+        data: validTransitLines,
         glowMinPx: 4.5,
         glowMaxPx: 14,
         coreMinPx: 2.2,
         coreMaxPx: 6.5,
-        getGlowPath: (line) => line.coordinates.map(([lng, lat]) => [lng, lat, 3.5]),
-        getCorePath: (line) => line.coordinates.map(([lng, lat]) => [lng, lat, 4.4]),
+        getGlowPath: (line) =>
+          sanitizeCoords(line.coordinates).map(
+            ([lng, lat]): [number, number, number] => [lng, lat, 3.5],
+          ),
+        getCorePath: (line) =>
+          sanitizeCoords(line.coordinates).map(
+            ([lng, lat]): [number, number, number] => [lng, lat, 4.4],
+          ),
         getGlowWidth: (line) => (line.mode === 'marmaray' || line.mode === 'metrobus' ? 22 : 16),
         getCoreWidth: (line) => (line.mode === 'marmaray' || line.mode === 'metrobus' ? 10 : 7.5),
         getGlowColor: (line) => [...hexToRgb(line.color, [56, 189, 248]), 62],

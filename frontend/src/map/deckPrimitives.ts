@@ -126,7 +126,7 @@ export function createGlowPathPair<T>(opts: {
     getPath: opts.getGlowPath,
     getWidth: opts.getGlowWidth,
     getColor: opts.getGlowColor,
-    updateTriggers: opts.updateTriggers,
+    ...(opts.updateTriggers ? { updateTriggers: opts.updateTriggers } : {}),
   });
 
   const coreLayer = new PathLayer<T>({
@@ -141,9 +141,9 @@ export function createGlowPathPair<T>(opts: {
     getPath: opts.getCorePath,
     getWidth: opts.getCoreWidth,
     getColor: opts.getCoreColor,
-    updateTriggers: opts.updateTriggers,
-    onHover: opts.onHover,
-    onClick: opts.onClick,
+    ...(opts.updateTriggers ? { updateTriggers: opts.updateTriggers } : {}),
+    ...(opts.onHover ? { onHover: opts.onHover } : {}),
+    ...(opts.onClick ? { onClick: opts.onClick } : {}),
   });
 
   return [glowLayer, coreLayer];
@@ -213,8 +213,8 @@ export function createPulsingBeaconLayer<T>(opts: {
     getRadius: opts.getRadius,
     getFillColor: opts.getFillColor,
     getLineColor: opts.getLineColor,
-    updateTriggers: opts.updateTriggers,
-    onHover: opts.onHover,
+    ...(opts.updateTriggers ? { updateTriggers: opts.updateTriggers } : {}),
+    ...(opts.onHover ? { onHover: opts.onHover } : {}),
   });
 }
 
@@ -315,13 +315,13 @@ export function create3DColumnLayer<T>(opts: {
     getFillColor: opts.getFillColor,
     getLineColor: opts.getLineColor,
     lineWidthMinPixels: opts.lineWidthMinPixels ?? 1.6,
-    updateTriggers: opts.updateTriggers,
+    ...(opts.updateTriggers ? { updateTriggers: opts.updateTriggers } : {}),
     transitions: {
       getElevation: opts.elevationTransitionMs ?? 550,
       getFillColor: 350,
     },
-    onHover: opts.onHover,
-    onClick: opts.onClick,
+    ...(opts.onHover ? { onHover: opts.onHover } : {}),
+    ...(opts.onClick ? { onClick: opts.onClick } : {}),
   });
 }
 

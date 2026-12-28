@@ -5,6 +5,7 @@ import { LocalSceneCanvas } from '../../components/three/LocalSceneCanvas';
 import * as THREE from 'three';
 import { Zap } from 'lucide-react';
 import { formatNumber } from '../../lib/utils';
+import { useCommandStore } from '../../store/useCommandStore';
 import { getUtilizationColorHex } from './utils';
 import type { EnergySummary } from './types';
 
@@ -180,6 +181,9 @@ export function EnergyCore3D({
   loadMultiplier,
   autoLoadTransfer,
 }: EnergyCore3DProps) {
+  const activeCityName = useCommandStore(
+    (s) => s.cities.find((c) => c.slug === s.activeCitySlug)?.name ?? 'Şehir',
+  );
   const totalLoadMw = summary?.total_load_mw ?? 0;
   const totalCapMw = summary?.total_capacity_mw ?? 0;
   const avgUtil = summary?.avg_utilization_pct ?? 68;
@@ -203,7 +207,7 @@ export function EnergyCore3D({
               ? `${faultedCount} Trafo Arızası • ${transfersCount} Yedek Aktarım`
               : transfersCount > 0
                 ? `${transfersCount} Aktif Yedek Fider Transferi`
-                : 'İstanbul 154 kV / 34.5 kV Şebeke Dengesi'}
+                : `${activeCityName} 154 kV / 34.5 kV Şebeke Dengesi`}
           </div>
         </div>
 

@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { getDistrictNameTr } from '../../lib/districts';
-import { cn, MODULE_CONFIGS } from '../../lib/utils';
+import { cn, getModuleLabel, MODULE_CONFIGS } from '../../lib/utils';
 import { getDomainModule } from '../../modules/registry';
 import { useCommandStore } from '../../store/useCommandStore';
 import { OverviewAnalyticsPanel } from './OverviewAnalyticsPanel';
@@ -76,7 +76,7 @@ export function RightAnalyticsDrawer({ districts }: RightAnalyticsDrawerProps) {
                     }}
                   />
                   <h2 className="truncate text-sm font-semibold text-slate-50">
-                    {modCfg.label} Analitiği
+                    {getModuleLabel(activeModule, activeCity?.branding?.water_agency)} Analitiği
                   </h2>
                 </div>
                 <p className="mt-0.5 truncate text-[11px] text-slate-400">

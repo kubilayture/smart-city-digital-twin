@@ -25,7 +25,7 @@ export const MODULE_CONFIGS: Record<ModuleId, ModuleMeta> = {
     id: 'overview',
     label: 'Genel Bakış',
     shortLabel: 'Genel',
-    description: 'Tüm İstanbul 39 ilçe gerçek zamanlı dijital ikiz özeti',
+    description: 'Tüm ilçeler gerçek zamanlı dijital ikiz özeti',
     domain: 'traffic',
     colorHex: '#38bdf8',
     accentRgb: [56, 189, 248],
@@ -114,8 +114,15 @@ export const MODULE_CONFIGS: Record<ModuleId, ModuleMeta> = {
   },
 };
 
+export function getModuleLabel(moduleId: ModuleId, waterAgency?: string): string {
+  if (moduleId === 'water') {
+    return waterAgency ? `Su (${waterAgency})` : 'Su Şebekesi';
+  }
+  return MODULE_CONFIGS[moduleId].label;
+}
+
 export const DOMAIN_LABELS: Record<string, string> = {
-  water: 'Su (İSKİ)',
+  water: 'Su Şebekesi',
   traffic: 'Ulaşım',
   energy: 'Enerji',
   health: 'Sağlık',
