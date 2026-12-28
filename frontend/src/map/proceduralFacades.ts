@@ -1,25 +1,10 @@
 import type maplibregl from 'maplibre-gl';
 import type { MapThemeMode } from '../store/slices/mapSlice';
 
-export const PROCEDURAL_BUILDING_LAYER_IDS = [
-  'buildings-3d-low',
-  'buildings-3d-mid',
-  'buildings-3d-high',
+export const ARCHITECTURAL_BUILDING_LAYER_IDS = [
+  'buildings-3d-body',
   'buildings-3d-roofs',
 ] as const;
-
-type FacadeKind = 'residential' | 'midrise' | 'skyscraper';
-
-interface FacadePalette {
-  wall: string;
-  slab: string;
-  mullion: string;
-  glassDark: string;
-  glassReflect: string;
-  litWarm: string;
-  litCool: string;
-  litRatio: number;
-}
 
 interface ThemePalette {
   bg: string;
@@ -33,8 +18,10 @@ interface ThemePalette {
   roadPrimary: string;
   roadMotorway: string;
   light: { anchor: 'viewport'; color: string; intensity: number; position: [number, number, number] };
+  /** Height-graded shaded architectural wall colors: [0m, 22m, 60m, 150m+] */
+  wallStops: [string, string, string, string];
+  /** Height-graded crisp solid architectural roof cap colors: [0m, 22m, 60m, 150m+] */
   roofStops: [string, string, string, string];
-  facade: Record<FacadeKind, FacadePalette>;
 }
 
 const THEME_PALETTES: Record<MapThemeMode, ThemePalette> = {
@@ -49,40 +36,9 @@ const THEME_PALETTES: Record<MapThemeMode, ThemePalette> = {
     roadSecondary: '#24456b',
     roadPrimary: '#2f5d8c',
     roadMotorway: '#3b7cb3',
-    light: { anchor: 'viewport', color: '#cfe8ff', intensity: 0.68, position: [1.3, 215, 46] },
-    roofStops: ['#162336', '#1e324d', '#284569', '#355e8c'],
-    facade: {
-      residential: {
-        wall: '#152336',
-        slab: '#0f1a29',
-        mullion: '#1b2c42',
-        glassDark: '#0b1524',
-        glassReflect: '#162942',
-        litWarm: '#9e8253',
-        litCool: '#4d769e',
-        litRatio: 0.09,
-      },
-      midrise: {
-        wall: '#192b42',
-        slab: '#112033',
-        mullion: '#223a57',
-        glassDark: '#0d1b2e',
-        glassReflect: '#1d3857',
-        litWarm: '#b39562',
-        litCool: '#578eb8',
-        litRatio: 0.13,
-      },
-      skyscraper: {
-        wall: '#1b3554',
-        slab: '#122640',
-        mullion: '#274c73',
-        glassDark: '#0e223b',
-        glassReflect: '#234a73',
-        litWarm: '#c2b086',
-        litCool: '#69a8d6',
-        litRatio: 0.18,
-      },
-    },
+    light: { anchor: 'viewport', color: '#d6ecff', intensity: 0.72, position: [1.35, 215, 44] },
+    wallStops: ['#122033', '#1c324f', '#284975', '#3c70ab'],
+    roofStops: ['#1b2d45', '#253f61', '#355c8c', '#4d87c7'],
   },
   sunset: {
     bg: '#120f1c',
@@ -95,40 +51,9 @@ const THEME_PALETTES: Record<MapThemeMode, ThemePalette> = {
     roadSecondary: '#473c5c',
     roadPrimary: '#634f73',
     roadMotorway: '#8f6270',
-    light: { anchor: 'viewport', color: '#fed7aa', intensity: 0.84, position: [1.5, 250, 26] },
-    roofStops: ['#2e2636', '#3d3145', '#504059', '#66526e'],
-    facade: {
-      residential: {
-        wall: '#322938',
-        slab: '#241d2b',
-        mullion: '#3d3245',
-        glassDark: '#1c1726',
-        glassReflect: '#45354a',
-        litWarm: '#b88a54',
-        litCool: '#7c7696',
-        litRatio: 0.11,
-      },
-      midrise: {
-        wall: '#3b3042',
-        slab: '#2a2233',
-        mullion: '#4d3f54',
-        glassDark: '#211c30',
-        glassReflect: '#574661',
-        litWarm: '#c7975e',
-        litCool: '#8197b8',
-        litRatio: 0.14,
-      },
-      skyscraper: {
-        wall: '#383d59',
-        slab: '#262b42',
-        mullion: '#4f5578',
-        glassDark: '#20263d',
-        glassReflect: '#5d668c',
-        litWarm: '#d6ac76',
-        litCool: '#93b2d4',
-        litRatio: 0.18,
-      },
-    },
+    light: { anchor: 'viewport', color: '#fdba74', intensity: 0.86, position: [1.5, 250, 24] },
+    wallStops: ['#2b2336', '#3d3047', '#55415e', '#755978'],
+    roofStops: ['#3b3047', '#51415e', '#6c5478', '#8d6c8f'],
   },
   day: {
     bg: '#162536',
@@ -141,136 +66,25 @@ const THEME_PALETTES: Record<MapThemeMode, ThemePalette> = {
     roadSecondary: '#496a8a',
     roadPrimary: '#5e84a8',
     roadMotorway: '#75a2c9',
-    light: { anchor: 'viewport', color: '#f8fafc', intensity: 0.9, position: [1.3, 185, 58] },
-    roofStops: ['#8fa4b8', '#a7bacd', '#bfcfe0', '#d6e3f0'],
-    facade: {
-      residential: {
-        wall: '#7c91a6',
-        slab: '#64798f',
-        mullion: '#8ea3b8',
-        glassDark: '#364f69',
-        glassReflect: '#587896',
-        litWarm: '#a6b7c7',
-        litCool: '#6c91b3',
-        litRatio: 0.08,
-      },
-      midrise: {
-        wall: '#718aa3',
-        slab: '#56708a',
-        mullion: '#869fb8',
-        glassDark: '#2e4c6b',
-        glassReflect: '#537da3',
-        litWarm: '#b8c8d8',
-        litCool: '#7aa4c9',
-        litRatio: 0.12,
-      },
-      skyscraper: {
-        wall: '#5d81a3',
-        slab: '#436585',
-        mullion: '#769bbf',
-        glassDark: '#244769',
-        glassReflect: '#4f82b0',
-        litWarm: '#cce0f0',
-        litCool: '#8abbe0',
-        litRatio: 0.16,
-      },
-    },
+    light: { anchor: 'viewport', color: '#ffffff', intensity: 0.92, position: [1.3, 185, 58] },
+    wallStops: ['#677d94', '#7f97b0', '#9ab2c9', '#b8cde0'],
+    roofStops: ['#91a7bc', '#abc0d4', '#c7d7e6', '#e0ebf5'],
   },
 };
 
-function seededRand(seed: number): number {
-  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
-  return x - Math.floor(x);
-}
-
 /**
- * Generates a fine, low-contrast architectural side-wall facade texture (256x256 @ 2x)
- * with realistic floor slab spandrels, subtle recessed windows, and restrained interior glow.
- * Note: Roofs are rendered separately by a solid `buildings-3d-roofs` layer so this texture
- * NEVER appears on building rooftops.
+ * Configures clean, flat-shaded architectural 3D building extrusions (Apple Maps / Mapbox Standard style):
+ * - Zero procedural window patterns or fake tiled grids
+ * - Smooth height-graded wall color with vertical ambient-occlusion gradient (`buildings-3d-body`)
+ * - Crisp solid architectural roof slab (`buildings-3d-roofs`) for clear rooftop & street-canyon readability
+ * - Dynamic Night / Sunset / Day directional lighting & base-map atmosphere synchronization
  */
-function synthesizeFacadeImageData(kind: FacadeKind, theme: MapThemeMode): ImageData {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return new ImageData(size, size);
-
-  const pal = THEME_PALETTES[theme].facade[kind];
-  ctx.fillStyle = pal.wall;
-  ctx.fillRect(0, 0, size, size);
-
-  const floors = kind === 'skyscraper' ? 20 : 16;
-  const cols = kind === 'skyscraper' ? 20 : 16;
-  const floorH = size / floors;
-  const colW = size / cols;
-  const kindSalt = kind === 'skyscraper' ? 97 : kind === 'midrise' ? 53 : 19;
-
-  for (let row = 0; row < floors; row += 1) {
-    const y = Math.round(row * floorH);
-    const hBand = Math.max(2, Math.round(floorH * (kind === 'skyscraper' ? 0.24 : 0.34)));
-
-    // Architectural horizontal floor spandrel / cornice band
-    ctx.fillStyle = pal.slab;
-    ctx.fillRect(0, y, size, hBand);
-
-    // Subtle cornice highlight line just beneath each slab
-    ctx.fillStyle = pal.mullion;
-    ctx.fillRect(0, y + hBand, size, 1);
-
-    const winY = y + hBand + 1;
-    const winH = Math.max(2, Math.round(floorH - hBand - 2));
-
-    for (let col = 0; col < cols; col += 1) {
-      const x = Math.round(col * colW);
-      const padX = kind === 'skyscraper' ? 1 : kind === 'midrise' ? 1.5 : 3;
-      const winX = Math.round(x + padX);
-      const winW = Math.max(2, Math.round(colW - padX * 2));
-
-      const r = seededRand((row + 1) * 43 + (col + 1) * 29 + kindSalt);
-      const isLit = r < pal.litRatio;
-      const isReflect = !isLit && r < pal.litRatio + 0.24;
-      const isWarm = seededRand(row * 17 + col * 37 + kindSalt) > (kind === 'skyscraper' ? 0.68 : 0.38);
-
-      if (isLit) {
-        ctx.fillStyle = isWarm ? pal.litWarm : pal.litCool;
-      } else if (isReflect) {
-        ctx.fillStyle = pal.glassReflect;
-      } else {
-        ctx.fillStyle = pal.glassDark;
-      }
-      ctx.fillRect(winX, winY, winW, winH);
-
-      // Subtle vertical mullion highlight for curtain-wall & modern buildings
-      if (kind !== 'residential') {
-        ctx.fillStyle = pal.mullion;
-        ctx.fillRect(x, winY, 1, winH);
-      }
-    }
-  }
-
-  return ctx.getImageData(0, 0, size, size);
-}
-
-function registerFacadeImages(map: maplibregl.Map, theme: MapThemeMode): void {
-  const kinds: FacadeKind[] = ['residential', 'midrise', 'skyscraper'];
-  for (const kind of kinds) {
-    const imgId = `arch-facade-v2-${kind}-${theme}`;
-    if (!map.hasImage(imgId)) {
-      const imgData = synthesizeFacadeImageData(kind, theme);
-      map.addImage(imgId, imgData, { pixelRatio: 2 });
-    }
-  }
-}
-
 export function ensureProceduralBuildingLayers(
   map: maplibregl.Map,
   theme: MapThemeMode,
   visible: boolean,
 ): void {
   if (!map.getSource('openmaptiles')) return;
-  registerFacadeImages(map, theme);
 
   const pal = THEME_PALETTES[theme];
   const anchorBefore = map.getLayer('place-neighbourhood') ? 'place-neighbourhood' : undefined;
@@ -288,8 +102,8 @@ export function ensureProceduralBuildingLayers(
     0,
   ];
 
-  // Top-level zoom interpolation keeps MapLibre spec validation 100% happy while cleanly
-  // separating the textured wall body from the solid architectural roof slab (zero Z-fighting).
+  // Top-level zoom interpolation satisfies MapLibre spec validation and keeps body & roof cap
+  // cleanly separated with zero Z-fighting across all zoom levels.
   const bodyHeightExpr: maplibregl.ExpressionSpecification = [
     'interpolate',
     ['linear'],
@@ -318,6 +132,20 @@ export function ensureProceduralBuildingLayers(
     ['+', heightExpr, 0.16],
   ];
 
+  const wallColorExpr: maplibregl.ExpressionSpecification = [
+    'interpolate',
+    ['linear'],
+    heightExpr,
+    0,
+    pal.wallStops[0],
+    22,
+    pal.wallStops[1],
+    60,
+    pal.wallStops[2],
+    150,
+    pal.wallStops[3],
+  ];
+
   const roofColorExpr: maplibregl.ExpressionSpecification = [
     'interpolate',
     ['linear'],
@@ -326,37 +154,10 @@ export function ensureProceduralBuildingLayers(
     pal.roofStops[0],
     22,
     pal.roofStops[1],
-    58,
+    60,
     pal.roofStops[2],
-    140,
+    150,
     pal.roofStops[3],
-  ];
-
-  const wallSpecs: {
-    id: 'buildings-3d-low' | 'buildings-3d-mid' | 'buildings-3d-high';
-    kind: FacadeKind;
-    filter: maplibregl.FilterSpecification;
-  }[] = [
-    {
-      id: 'buildings-3d-low',
-      kind: 'residential',
-      filter: ['all', ['!=', ['get', 'hide_3d'], true], ['<', heightExpr, 20]],
-    },
-    {
-      id: 'buildings-3d-mid',
-      kind: 'midrise',
-      filter: [
-        'all',
-        ['!=', ['get', 'hide_3d'], true],
-        ['>=', heightExpr, 20],
-        ['<', heightExpr, 55],
-      ],
-    },
-    {
-      id: 'buildings-3d-high',
-      kind: 'skyscraper',
-      filter: ['all', ['!=', ['get', 'hide_3d'], true], ['>=', heightExpr, 55]],
-    },
   ];
 
   // Keep original `buildings-3d` hidden as a stable z-order anchor for Deck.gl overlays
@@ -364,37 +165,41 @@ export function ensureProceduralBuildingLayers(
     map.setLayoutProperty('buildings-3d', 'visibility', 'none');
   }
 
-  for (const spec of wallSpecs) {
-    const patternId = `arch-facade-v2-${spec.kind}-${theme}`;
-    if (!map.getLayer(spec.id)) {
-      map.addLayer(
-        {
-          id: spec.id,
-          type: 'fill-extrusion',
-          source: 'openmaptiles',
-          'source-layer': 'building',
-          minzoom: 12.9,
-          filter: spec.filter,
-          layout: { visibility: visible ? 'visible' : 'none' },
-          paint: {
-            'fill-extrusion-pattern': patternId,
-            'fill-extrusion-height': bodyHeightExpr,
-            'fill-extrusion-base': baseExpr,
-            'fill-extrusion-opacity': 0.96,
-            'fill-extrusion-vertical-gradient': true,
-          },
-        },
-        anchorBefore,
-      );
-    } else {
-      map.setPaintProperty(spec.id, 'fill-extrusion-pattern', patternId);
-      map.setPaintProperty(spec.id, 'fill-extrusion-height', bodyHeightExpr);
-      map.setLayoutProperty(spec.id, 'visibility', visible ? 'visible' : 'none');
+  // Clean up any legacy patterned layers if present during hot-reload
+  for (const legacyId of ['buildings-3d-low', 'buildings-3d-mid', 'buildings-3d-high']) {
+    if (map.getLayer(legacyId)) {
+      map.removeLayer(legacyId);
     }
   }
 
-  // Dedicated solid architectural roof-cap layer: eliminates patterned windows on flat roofs
-  // and defines crisp building footprints, parapets, and street canyons.
+  // 1. Shaded architectural building body (vertical AO gradient + directional lighting)
+  if (!map.getLayer('buildings-3d-body')) {
+    map.addLayer(
+      {
+        id: 'buildings-3d-body',
+        type: 'fill-extrusion',
+        source: 'openmaptiles',
+        'source-layer': 'building',
+        minzoom: 12.9,
+        filter: ['!=', ['get', 'hide_3d'], true],
+        layout: { visibility: visible ? 'visible' : 'none' },
+        paint: {
+          'fill-extrusion-color': wallColorExpr,
+          'fill-extrusion-height': bodyHeightExpr,
+          'fill-extrusion-base': baseExpr,
+          'fill-extrusion-opacity': 0.96,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      },
+      anchorBefore,
+    );
+  } else {
+    map.setPaintProperty('buildings-3d-body', 'fill-extrusion-color', wallColorExpr);
+    map.setPaintProperty('buildings-3d-body', 'fill-extrusion-height', bodyHeightExpr);
+    map.setLayoutProperty('buildings-3d-body', 'visibility', visible ? 'visible' : 'none');
+  }
+
+  // 2. Crisp solid architectural roof cap (defines building footprints & roofline contrast)
   if (!map.getLayer('buildings-3d-roofs')) {
     map.addLayer(
       {
