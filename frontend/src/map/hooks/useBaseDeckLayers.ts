@@ -1,8 +1,6 @@
 import { useMemo } from 'react';
 import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
-import { MVTLayer } from '@deck.gl/geo-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
-import { FLAT_GROUND_LAYER_PROPS } from '../deckPrimitives';
 import { getGeometryCentroid } from '../mapGeometry';
 import { clearMapHoverTooltipKinds, setMapHoverTooltip } from '../tooltipStore';
 import { useCommandStore } from '../../store/useCommandStore';
@@ -35,7 +33,6 @@ export function useBaseDeckLayers({
   nativeLayersCount: number;
   nativeEntitiesCount: number;
 } {
-  const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
   const activeModule = useCommandStore((s) => s.activeModule);
   const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
   const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
@@ -81,21 +78,6 @@ export function useBaseDeckLayers({
           billboard: true,
           characterSet: 'auto',
         }),
-      );
-    }
-
-    if (showMartinMvt) {
-      baseLayers.push(
-        new MVTLayer({
-          ...FLAT_GROUND_LAYER_PROPS,
-          id: 'martin-postgis-mvt',
-          data: `/tiles/mvt_districts/{z}/{x}/{y}?city=${encodeURIComponent(activeCitySlug)}`,
-          minZoom: 4,
-          maxZoom: 16,
-          filled: false,
-          lineWidthMinPixels: 1.5,
-          getLineColor: [52, 211, 153, 210],
-        }) as unknown as Layer,
       );
     }
 
@@ -182,14 +164,14 @@ export function useBaseDeckLayers({
 
     const nativeLayersCount =
       (features.length > 0 ? 1 : 0) +
-      ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length ? 1 : 0);
+      ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length ? 1 : 0) +
+      (showMartinMvt ? 1 : 0);
     const nativeEntitiesCount =
       features.length +
       (selectedDistrictSlug || activePilotSlug ? (pilotNeighborhoods?.features?.length ?? 0) : 0);
 
     return { baseLayers, nativeLayersCount, nativeEntitiesCount };
   }, [
-    activeCitySlug,
     activeModule,
     districts,
     pilotNeighborhoods?.features?.length,

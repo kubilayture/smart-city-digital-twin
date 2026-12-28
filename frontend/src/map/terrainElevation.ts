@@ -1,20 +1,23 @@
 import type maplibregl from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
-import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
+import { isDrapedScatterplotLayer, syncNativeDrapedLayers } from './terrainDrapeManager';
 
 /**
- * Maximum ground distance in degrees (~180 m at 40°N) before subdividing a PathLayer segment
- * so long straight pipes, arterials, and transit lines drape smoothly over hills & ridges.
+ * Maximum ground distance in degrees (~75 m at 40°N) before subdividing a PathLayer or
+ * TripsLayer segment so pipes, roads, transit lines, and animated flow particles drape
+ * smoothly over steep hills, valleys, and ridges without ever dipping underground.
  */
-const MAX_TERRAIN_SEGMENT_DEG = 0.0018;
-const MAX_SUBDIVISIONS_PER_SEGMENT = 16;
+const MAX_TERRAIN_SEGMENT_DEG = 0.0007;
+const MAX_SUBDIVISIONS_PER_SEGMENT = 32;
+const METERS_PER_DEG_LAT = 111320;
 
 interface ElevationSampler {
   sample: (lng: number, lat: number) => number;
+  sampleSlopeRange: (lng: number, lat: number, radiusM: number) => { minZ: number; maxZ: number };
 }
 
 /**
- * Creates a quantized (~35m cell) elevation lookup cache backed by MapLibre's decoded DEM tiles.
+ * Creates a quantized (~20m cell) elevation lookup cache backed by MapLibre's decoded DEM tiles.
  * MapLibre `queryTerrainElevation([lng, lat])` already includes the active terrain exaggeration.
  */
 export function createElevationSampler(map: maplibregl.Map): ElevationSampler {
@@ -31,31 +34,50 @@ export function createElevationSampler(map: maplibregl.Map): ElevationSampler {
     }
   })();
 
-  return {
-    sample(lng: number, lat: number): number {
-      if (!Number.isFinite(lng) || !Number.isFinite(lat)) return centerElevFallback;
-      const key = `${Math.round(lng * 2500)}:${Math.round(lat * 2500)}`;
-      const hit = cache.get(key);
-      if (hit !== undefined) return hit;
+  const sample = (lng: number, lat: number): number => {
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return centerElevFallback;
+    const key = `${Math.round(lng * 5000)}:${Math.round(lat * 5000)}`;
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
 
-      try {
-        const raw = map.queryTerrainElevation([lng, lat]);
-        if (typeof raw === 'number' && Number.isFinite(raw)) {
-          // If an outer DEM tile on an elevated inland plateau (e.g. Ankara ~900m) is still decoding
-          // and transiently returns 0, fall back to the plateau elevation without permanently caching 0.
-          if (raw === 0 && centerElevFallback > 50) {
-            return centerElevFallback;
-          }
-          const elev = Math.max(0, raw);
-          cache.set(key, elev);
-          return elev;
+    try {
+      const raw = map.queryTerrainElevation([lng, lat]);
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        // If an outer DEM tile on an elevated inland plateau (e.g. Ankara ~900m) is still decoding
+        // and transiently returns 0, fall back to plateau elevation without permanently caching 0.
+        if (raw === 0 && centerElevFallback > 50) {
+          return centerElevFallback;
         }
-      } catch {
-        // Fall through without caching
+        const elev = Math.max(0, raw);
+        cache.set(key, elev);
+        return elev;
       }
-      return centerElevFallback;
-    },
+    } catch {
+      // Fall through without caching
+    }
+    return centerElevFallback;
   };
+
+  const sampleSlopeRange = (
+    lng: number,
+    lat: number,
+    radiusM: number,
+  ): { minZ: number; maxZ: number } => {
+    const c = sample(lng, lat);
+    const safeR = Math.max(20, Math.min(1200, radiusM));
+    const dLat = safeR / METERS_PER_DEG_LAT;
+    const dLng = dLat / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    const n = sample(lng, lat + dLat);
+    const s = sample(lng, lat - dLat);
+    const e = sample(lng + dLng, lat);
+    const w = sample(lng - dLng, lat);
+    return {
+      minZ: Math.min(c, n, s, e, w),
+      maxZ: Math.max(c, n, s, e, w),
+    };
+  };
+
+  return { sample, sampleSlopeRange };
 }
 
 function liftPoint(
@@ -77,7 +99,7 @@ function liftPoint(
 export function drapePathOverTerrain(
   path: readonly (readonly number[])[] | undefined,
   sampler: ElevationSampler,
-  minClearanceM = 5,
+  minClearanceM = 12,
 ): [number, number, number][] {
   if (!Array.isArray(path) || path.length === 0) return [];
   const out: [number, number, number][] = [];
@@ -121,120 +143,93 @@ export function drapePathOverTerrain(
   return out;
 }
 
+interface TripLike {
+  path: readonly (readonly number[])[];
+  timestamps: readonly number[];
+  [key: string]: unknown;
+}
+
 /**
- * Lifts each vertex of a TripsLayer path in-place (preserving exact length to match `timestamps`).
+ * Subdivides BOTH `path` AND `timestamps` in lockstep over the 3D terrain mesh so animated
+ * water, traffic, and power particles follow the exact terrain crest without cutting underground.
  */
-function liftTripsPath(
-  path: readonly (readonly number[])[] | undefined,
+function drapeTripItemOverTerrain(
+  item: TripLike,
   sampler: ElevationSampler,
-  minClearanceM = 7,
-): [number, number, number][] {
-  if (!Array.isArray(path) || path.length === 0) return [];
-  return path.map((pt) => liftPoint(pt, sampler, minClearanceM));
-}
-
-function liftGeoPosition(pos: Position, sampler: ElevationSampler, clearanceM: number): Position {
-  if (!Array.isArray(pos) || pos.length < 2) return pos;
-  const lng = Number(pos[0]);
-  const lat = Number(pos[1]);
-  const origZ = pos.length >= 3 && Number.isFinite(pos[2]) ? Number(pos[2]) : 0;
-  return [lng, lat, sampler.sample(lng, lat) + Math.max(clearanceM, origZ)];
-}
-
-function liftGeoGeometry(
-  geom: Geometry | null | undefined,
-  sampler: ElevationSampler,
-  clearanceM: number,
-): Geometry | null | undefined {
-  if (!geom) return geom;
-  switch (geom.type) {
-    case 'Point':
-      return { ...geom, coordinates: liftGeoPosition(geom.coordinates, sampler, clearanceM) };
-    case 'MultiPoint':
-    case 'LineString':
-      return {
-        ...geom,
-        coordinates: geom.coordinates.map((c) => liftGeoPosition(c, sampler, clearanceM)),
-      };
-    case 'MultiLineString':
-    case 'Polygon':
-      return {
-        ...geom,
-        coordinates: geom.coordinates.map((ring) =>
-          ring.map((c) => liftGeoPosition(c, sampler, clearanceM)),
-        ),
-      };
-    case 'MultiPolygon':
-      return {
-        ...geom,
-        coordinates: geom.coordinates.map((poly) =>
-          poly.map((ring) => ring.map((c) => liftGeoPosition(c, sampler, clearanceM))),
-        ),
-      };
-    case 'GeometryCollection':
-      return {
-        ...geom,
-        geometries: geom.geometries.map(
-          (g) => liftGeoGeometry(g, sampler, clearanceM) ?? g,
-        ),
-      };
-    default:
-      return geom;
+  minClearanceM = 15,
+): TripLike {
+  const path = item.path;
+  const timestamps = item.timestamps;
+  if (!Array.isArray(path) || !Array.isArray(timestamps) || path.length !== timestamps.length) {
+    return item;
   }
+
+  const outPath: [number, number, number][] = [];
+  const outTs: number[] = [];
+
+  for (let i = 0; i < path.length; i += 1) {
+    const curr = path[i];
+    const tCurr = Number(timestamps[i]);
+    if (!Array.isArray(curr) || curr.length < 2) continue;
+    const lng0 = Number(curr[0]);
+    const lat0 = Number(curr[1]);
+    const z0 = curr.length >= 3 && Number.isFinite(curr[2]) ? Number(curr[2]) : 0;
+
+    if (i === 0) {
+      outPath.push([lng0, lat0, sampler.sample(lng0, lat0) + Math.max(minClearanceM, z0)]);
+      outTs.push(tCurr);
+      continue;
+    }
+
+    const prev = path[i - 1];
+    const tPrev = Number(timestamps[i - 1]);
+    const pLng = Number(prev[0]);
+    const pLat = Number(prev[1]);
+    const pZ = prev.length >= 3 && Number.isFinite(prev[2]) ? Number(prev[2]) : 0;
+    const dist = Math.hypot(lng0 - pLng, lat0 - pLat);
+    const steps = Math.min(
+      MAX_SUBDIVISIONS_PER_SEGMENT,
+      Math.max(1, Math.ceil(dist / MAX_TERRAIN_SEGMENT_DEG)),
+    );
+
+    for (let s = 1; s <= steps; s += 1) {
+      const frac = s / steps;
+      const lng = pLng + (lng0 - pLng) * frac;
+      const lat = pLat + (lat0 - pLat) * frac;
+      const interpZ = pZ + (z0 - pZ) * frac;
+      outPath.push([lng, lat, sampler.sample(lng, lat) + Math.max(minClearanceM, interpZ)]);
+      outTs.push(tPrev + (tCurr - tPrev) * frac);
+    }
+  }
+
+  return { ...item, path: outPath, timestamps: outTs };
 }
 
-function liftGeoJsonData(
-  data: unknown,
-  sampler: ElevationSampler,
-  clearanceM: number,
-): unknown {
-  if (!data || typeof data !== 'object') return data;
-  const obj = data as { type?: string };
-  if (obj.type === 'FeatureCollection') {
-    const fc = data as FeatureCollection;
-    return {
-      ...fc,
-      features: fc.features.map((f) => ({
-        ...f,
-        geometry: liftGeoGeometry(f.geometry, sampler, clearanceM) ?? f.geometry,
-      })),
-    };
-  }
-  if (obj.type === 'Feature') {
-    const f = data as Feature;
-    return {
-      ...f,
-      geometry: liftGeoGeometry(f.geometry, sampler, clearanceM) ?? f.geometry,
-    };
-  }
-  return data;
-}
+// Memoize draped trip arrays per (rawData, terrainRevision) so 60 FPS loops allocate zero per frame
+const drapedTripsCache = new WeakMap<object, { revision: number; lifted: unknown }>();
 
-// Memoize lifted GeoJSON objects per (rawData, terrainRevision) so 60 FPS loops never re-allocate
-const liftedGeoJsonCache = new WeakMap<object, { revision: number; lifted: unknown }>();
-
-function getCachedLiftedGeoJson(
+function getCachedDrapedTrips(
   data: unknown,
   sampler: ElevationSampler,
   revision: number,
   clearanceM: number,
 ): unknown {
-  if (!data || typeof data !== 'object') return data;
-  const hit = liftedGeoJsonCache.get(data as object);
+  if (!Array.isArray(data) || data.length === 0) return data;
+  const hit = drapedTripsCache.get(data);
   if (hit && hit.revision === revision) {
     return hit.lifted;
   }
-  const lifted = liftGeoJsonData(data, sampler, clearanceM);
-  liftedGeoJsonCache.set(data as object, { revision, lifted });
+  const lifted = (data as TripLike[]).map((item) =>
+    drapeTripItemOverTerrain(item, sampler, clearanceM),
+  );
+  drapedTripsCache.set(data, { revision, lifted });
   return lifted;
 }
 
 /**
  * Merges a stable primitive elevation trigger token (`t:<rev>` or `flat`) into `updateTriggers`
- * so Deck.gl:
- *  - skips redundant GPU buffer rebuilds on every 60 FPS animation frame (same primitive token),
- *  - ALWAYS invalidates and rebuilds vertex buffers when toggling 3D Terrain ON <-> OFF (preventing
- *    stale elevated coordinates from floating in mid-air after disabling terrain!).
+ * so Deck.gl skips redundant GPU rebuilds during 60 FPS animation while ALWAYS flushing buffers
+ * cleanly when toggling 3D Terrain ON <-> OFF.
  */
 function mergeElevationTrigger(
   existing: Record<string, unknown> | undefined,
@@ -254,7 +249,6 @@ function mergeElevationTrigger(
   };
 }
 
-// Reuse sampler per (map, revision) across animation frames so 60 FPS loops stay O(1)
 let cachedSamplerMap: maplibregl.Map | null = null;
 let cachedSamplerRev = -1;
 let cachedSampler: ElevationSampler | null = null;
@@ -274,11 +268,19 @@ function cloneLayerWithProps(layer: Layer, overrides: Record<string, unknown>): 
 }
 
 /**
- * Centrally drapes/lifts all Deck.gl layers across every domain module onto MapLibre's 3D terrain
- * surface (OCP: zero changes needed in domain layer builders).
+ * Two-Tier 3D Terrain Conformance Engine (OCP: zero domain-module changes required):
  *
- * When terrain is toggled OFF, stamps `'flat'` into the matching `updateTriggers` key so Deck.gl
- * immediately flushes elevated GPU vertex buffers back to `z = 0` without floating artifacts.
+ * 1. Native MapLibre Terrain Draping (`syncNativeDrapedLayers`):
+ *    Routes ALL ground impact polygons (GeoJsonLayer) and wide ground circles/waves/pulses
+ *    (ScatterplotLayer) to MapLibre's native fill/line terrain drape layers so they hug every
+ *    hill, valley, and ridge when `3B Arazi` is ON and lie 100% flat when OFF — NEVER buried.
+ * 2. 3D Deck.gl Elevation Conformance:
+ *    - `PathLayer` & `TripsLayer`: fine 75m terrain subdivision (with lockstep timestamp interpolation)
+ *      + billboarded ribbons so paths/vehicles never clip ridges.
+ *    - `ColumnLayer`: slope-anchored rim sampling (roots bottom at downhill minZ so cylinders never
+ *      float, and extends top above uphill maxZ so short columns never sink underground).
+ *    - Point `ScatterplotLayer`: billboarded markers lifted cleanly above terrain surface.
+ *    - `ArcLayer` & `TextLayer`: terrain-lifted anchors + ridge-safe label depth rendering.
  */
 export function liftLayersForTerrain(
   layers: Layer[],
@@ -286,27 +288,32 @@ export function liftLayersForTerrain(
   terrainEnabled: boolean,
   terrainRevision: number,
 ): Layer[] {
-  if (layers.length === 0) return layers;
+  // Always route ground impact zones & wide circles through MapLibre's native drape engine
+  // (works seamlessly both with 3D Terrain ON = conforms to DEM mesh, and OFF = crisp flat at z=0).
+  const deckLayers = syncNativeDrapedLayers(map, layers);
+  if (deckLayers.length === 0) return deckLayers;
 
   const activeTerrain = Boolean(terrainEnabled && map && map.getTerrain());
   const triggerToken = activeTerrain ? `t:${terrainRevision}` : 'flat';
   const sampler = activeTerrain && map ? getSharedSampler(map, terrainRevision) : null;
 
-  return layers.map((layer) => {
+  return deckLayers.map((layer) => {
     const layerName =
       (layer.constructor as { layerName?: string } | undefined)?.layerName ?? '';
     const props = layer.props as Record<string, unknown>;
     const prevTriggers = props.updateTriggers as Record<string, unknown> | undefined;
 
     if (layerName === 'TripsLayer') {
-      const origGetPath = props.getPath as
-        | ((d: unknown, info?: unknown) => readonly (readonly number[])[])
-        | undefined;
-      if (typeof origGetPath !== 'function') return layer;
+      if (!sampler) {
+        return cloneLayerWithProps(layer, {
+          updateTriggers: mergeElevationTrigger(prevTriggers, 'getPath', triggerToken),
+        });
+      }
+      const drapedData = getCachedDrapedTrips(props.data, sampler, terrainRevision, 15);
       return cloneLayerWithProps(layer, {
-        ...(sampler
-          ? { getPath: (d: unknown, info?: unknown) => liftTripsPath(origGetPath(d, info), sampler, 8) }
-          : {}),
+        data: drapedData,
+        getPath: (d: TripLike) => d.path,
+        getTimestamps: (d: TripLike) => d.timestamps,
         updateTriggers: mergeElevationTrigger(prevTriggers, 'getPath', triggerToken),
       });
     }
@@ -317,10 +324,11 @@ export function liftLayersForTerrain(
         | undefined;
       if (typeof origGetPath !== 'function') return layer;
       return cloneLayerWithProps(layer, {
+        billboard: Boolean(sampler),
         ...(sampler
           ? {
               getPath: (d: unknown, info?: unknown) =>
-                drapePathOverTerrain(origGetPath(d, info), sampler, 6),
+                drapePathOverTerrain(origGetPath(d, info), sampler, 12),
             }
           : {}),
         updateTriggers: mergeElevationTrigger(prevTriggers, 'getPath', triggerToken),
@@ -331,15 +339,44 @@ export function liftLayersForTerrain(
       const origGetPosition = props.getPosition as
         | ((d: unknown, info?: unknown) => readonly number[])
         | undefined;
+      const origGetElevation = props.getElevation as
+        | number
+        | ((d: unknown, info?: unknown) => number)
+        | undefined;
       if (typeof origGetPosition !== 'function') return layer;
+      const radiusM = typeof props.radius === 'number' ? props.radius : 80;
+      const t1 = mergeElevationTrigger(prevTriggers, 'getPosition', triggerToken);
+      const t2 = mergeElevationTrigger(t1, 'getElevation', triggerToken);
       return cloneLayerWithProps(layer, {
         ...(sampler
           ? {
-              getPosition: (d: unknown, info?: unknown) =>
-                liftPoint(origGetPosition(d, info), sampler, 0),
+              getPosition: (d: unknown, info?: unknown) => {
+                const pt = origGetPosition(d, info);
+                if (!Array.isArray(pt) || pt.length < 2) return [0, 0, 0];
+                const lng = Number(pt[0]);
+                const lat = Number(pt[1]);
+                const { minZ } = sampler.sampleSlopeRange(lng, lat, radiusM);
+                // Anchor base slightly below downhill slope so wide cylinders never float
+                return [lng, lat, Math.max(0, minZ - 6)];
+              },
+              getElevation: (d: unknown, info?: unknown) => {
+                const baseH =
+                  typeof origGetElevation === 'function'
+                    ? origGetElevation(d, info)
+                    : Number(origGetElevation ?? 100);
+                const pt = origGetPosition(d, info);
+                if (!Array.isArray(pt) || pt.length < 2) return baseH;
+                const { minZ, maxZ } = sampler.sampleSlopeRange(
+                  Number(pt[0]),
+                  Number(pt[1]),
+                  radiusM,
+                );
+                // Preserve exact visible height above the highest uphill rim point
+                return baseH + (maxZ - Math.max(0, minZ - 6));
+              },
             }
           : {}),
-        updateTriggers: mergeElevationTrigger(prevTriggers, 'getPosition', triggerToken),
+        updateTriggers: t2,
       });
     }
 
@@ -348,22 +385,14 @@ export function liftLayersForTerrain(
         | ((d: unknown, info?: unknown) => readonly number[])
         | undefined;
       if (typeof origGetPosition !== 'function') return layer;
-      const prevParams = (props.parameters as Record<string, unknown> | undefined) ?? {};
-      const isFlatRing = props.stroked === true && !props.pickable;
+      const isPickingProxy = isDrapedScatterplotLayer(layer.id);
       return cloneLayerWithProps(layer, {
+        // Point markers billboard cleanly on 3D slopes; draped-circle picking proxies stay ground-aligned
+        billboard: Boolean(sampler) && !isPickingProxy,
         ...(sampler
           ? {
               getPosition: (d: unknown, info?: unknown) =>
-                liftPoint(origGetPosition(d, info), sampler, isFlatRing ? 10 : 6),
-              ...(isFlatRing
-                ? {
-                    parameters: {
-                      ...prevParams,
-                      depthWriteEnabled: false,
-                      depthCompare: 'always' as const,
-                    },
-                  }
-                : {}),
+                liftPoint(origGetPosition(d, info), sampler, isPickingProxy ? 12 : 16),
             }
           : {}),
         updateTriggers: mergeElevationTrigger(prevTriggers, 'getPosition', triggerToken),
@@ -375,11 +404,17 @@ export function liftLayersForTerrain(
         | ((d: unknown, info?: unknown) => readonly number[])
         | undefined;
       if (typeof origGetPosition !== 'function') return layer;
+      const prevParams = (props.parameters as Record<string, unknown> | undefined) ?? {};
       return cloneLayerWithProps(layer, {
         ...(sampler
           ? {
               getPosition: (d: unknown, info?: unknown) =>
-                liftPoint(origGetPosition(d, info), sampler, 28),
+                liftPoint(origGetPosition(d, info), sampler, 36),
+              parameters: {
+                ...prevParams,
+                depthWriteEnabled: false,
+                depthCompare: 'always' as const,
+              },
             }
           : {}),
         updateTriggers: mergeElevationTrigger(prevTriggers, 'getPosition', triggerToken),
@@ -400,20 +435,12 @@ export function liftLayersForTerrain(
         ...(sampler
           ? {
               getSourcePosition: (d: unknown, info?: unknown) =>
-                liftPoint(origSource(d, info), sampler, 10),
+                liftPoint(origSource(d, info), sampler, 24),
               getTargetPosition: (d: unknown, info?: unknown) =>
-                liftPoint(origTarget(d, info), sampler, 10),
+                liftPoint(origTarget(d, info), sampler, 24),
             }
           : {}),
         updateTriggers: t2,
-      });
-    }
-
-    if (layerName === 'GeoJsonLayer' && sampler) {
-      const liftedData = getCachedLiftedGeoJson(props.data, sampler, terrainRevision, 8);
-      if (liftedData === props.data) return layer;
-      return cloneLayerWithProps(layer, {
-        data: liftedData,
       });
     }
 
