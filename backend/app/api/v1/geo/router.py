@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.geo.cache import bbox_cache_key, enrich_district_metrics, geo_response_cache
+from app.api.v1.geo.geocoder import reverse_geocode_building
 from app.api.v1.geo.repository import (
     fetch_districts_rows,
     fetch_neighborhoods_rows,
@@ -201,3 +202,14 @@ async def get_pilot_neighborhoods_geojson(
     }
     geo_response_cache.set(cache_key, payload)
     return payload
+
+
+@router.get("/reverse")
+async def reverse_geocode_point(
+    response: Response,
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lng: float = Query(..., ge=-180.0, le=180.0),
+) -> dict[str, Any]:
+    """On-demand Redis-cached OpenStreetMap Nominatim reverse geocoding for clicked 3D buildings."""
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return await reverse_geocode_building(lat=lat, lng=lng)

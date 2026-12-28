@@ -13,7 +13,6 @@ export interface MapSlice {
   mapThemeMode: MapThemeMode;
   show3DBuildings: boolean;
   show3DTerrain: boolean;
-  show3DColumns: boolean;
   is3DPitch: boolean;
   showMartinMvt: boolean;
   showSeismicLayer: boolean;
@@ -29,7 +28,6 @@ export interface MapSlice {
   cycleMapThemeMode: () => void;
   toggle3DBuildings: () => void;
   toggle3DTerrain: () => void;
-  toggle3DColumns: () => void;
   toggle3DPitch: () => void;
   toggleMartinMvt: () => void;
   toggleSeismicLayer: () => void;
@@ -45,7 +43,6 @@ export const createMapSlice: StateCreator<CommandState, [], [], MapSlice> = (set
   mapThemeMode: 'night',
   show3DBuildings: true,
   show3DTerrain: true,
-  show3DColumns: true,
   is3DPitch: true,
   showMartinMvt: false,
   showSeismicLayer: false,
@@ -126,7 +123,6 @@ export const createMapSlice: StateCreator<CommandState, [], [], MapSlice> = (set
     })),
   toggle3DBuildings: () => set((s) => ({ show3DBuildings: !s.show3DBuildings })),
   toggle3DTerrain: () => set((s) => ({ show3DTerrain: !s.show3DTerrain })),
-  toggle3DColumns: () => set((s) => ({ show3DColumns: !s.show3DColumns })),
   toggleMartinMvt: () => set((s) => ({ showMartinMvt: !s.showMartinMvt })),
   toggleSeismicLayer: () => set((s) => ({ showSeismicLayer: !s.showSeismicLayer })),
 
