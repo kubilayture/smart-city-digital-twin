@@ -1,14 +1,19 @@
 import { useEffect, type RefObject } from 'react';
+import type maplibregl from 'maplibre-gl';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import type { Layer } from '@deck.gl/core';
 import { countRenderedEntities } from '../mapGeometry';
+import { liftLayersForTerrain } from '../terrainElevation';
 import type { ModuleLayerState } from '../mapAdapterTypes';
 import { recordPerfFrame, updatePerfMeta } from '../../lib/usePerfTelemetry';
 import type { ViewportLod } from '../../lib/viewportLod';
 
 interface UseDeckAnimationLoopParams {
+  mapRef: RefObject<maplibregl.Map | null>;
   overlayRef: RefObject<MapboxOverlay | null>;
   mapReady: boolean;
+  show3DTerrain: boolean;
+  terrainRevision: number;
   baseLayers: Layer[];
   nativeLayersCount: number;
   nativeEntitiesCount: number;
@@ -18,12 +23,15 @@ interface UseDeckAnimationLoopParams {
 }
 
 /**
- * Visibility-aware 60 FPS GPU animation loop with perf telemetry recording.
- * Zero React re-renders per frame; pauses cleanly when document is hidden.
+ * Visibility-aware 60 FPS GPU animation loop with perf telemetry recording
+ * and transparent 3D DEM terrain elevation draping across all Deck.gl layers.
  */
 export function useDeckAnimationLoop({
+  mapRef,
   overlayRef,
   mapReady,
+  show3DTerrain,
+  terrainRevision,
   baseLayers,
   nativeLayersCount,
   nativeEntitiesCount,
@@ -38,7 +46,12 @@ export function useDeckAnimationLoop({
     const { compose, shouldAnimate, loopLength, speedRate } = moduleState;
 
     if (!shouldAnimate) {
-      const staticLayers = compose(baseLayers, 0, 0.5);
+      const staticLayers = liftLayersForTerrain(
+        compose(baseLayers, 0, 0.5),
+        mapRef.current,
+        show3DTerrain,
+        terrainRevision,
+      );
       overlay.setProps({ layers: staticLayers });
       updatePerfMeta({
         lod: viewportLod,
@@ -71,7 +84,12 @@ export function useDeckAnimationLoop({
       const animTime = (elapsedSec * speedRate) % loopLength;
       const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.8);
 
-      const layers = compose(baseLayers, animTime, pulse);
+      const layers = liftLayersForTerrain(
+        compose(baseLayers, animTime, pulse),
+        mapRef.current,
+        show3DTerrain,
+        terrainRevision,
+      );
       overlayRef.current?.setProps({ layers });
 
       metaTickCounter += 1;
@@ -116,8 +134,11 @@ export function useDeckAnimationLoop({
       }
     };
   }, [
+    mapRef,
     overlayRef,
     mapReady,
+    show3DTerrain,
+    terrainRevision,
     baseLayers,
     nativeLayersCount,
     nativeEntitiesCount,
