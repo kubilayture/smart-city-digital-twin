@@ -6,6 +6,7 @@ import { CAMERA_PRESETS } from '../cameraPresets';
 import { clearMapHoverTooltipKinds } from '../tooltipStore';
 import { getMapBoundsTuple } from '../mapGeometry';
 import { ensureProceduralBuildingLayers } from '../proceduralFacades';
+import { probeAndRegisterRealBuildingsSource } from '../realBuildingsSource';
 import { syncMapTerrain, TERRAIN_DEM_SOURCE_ID } from '../terrainManager';
 import { useCommandStore } from '../../store/useCommandStore';
 import {
@@ -164,6 +165,7 @@ export function useMapLibreInstance(
   const hoveredNeighborhoodIdRef = useRef<string | number | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
+  const [realBuildingsReady, setRealBuildingsReady] = useState(false);
   const [terrainRevision, setTerrainRevision] = useState(0);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const terrainNeedsSyncRef = useRef<boolean>(true);
@@ -401,15 +403,30 @@ export function useMapLibreInstance(
     });
   }, [cameraTarget, cameraNonce]);
 
+  // Probe Martin once on mapReady to mount real-height GlobalBuildingAtlas PMTiles if built
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const controller = new AbortController();
+    probeAndRegisterRealBuildingsSource(map, controller.signal).then((available) => {
+      if (!controller.signal.aborted) {
+        setRealBuildingsReady(available);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [mapReady]);
+
   // Apply architectural 3D building shading, 3D DEM terrain/hillshade & dynamic atmosphere lighting
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     syncMapTerrain(map, mapThemeMode, show3DTerrain);
-    ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings);
+    ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings, realBuildingsReady);
     terrainNeedsSyncRef.current = true;
     setTerrainRevision((r) => r + 1);
-  }, [show3DBuildings, show3DTerrain, mapThemeMode, mapReady]);
+  }, [show3DBuildings, show3DTerrain, mapThemeMode, mapReady, realBuildingsReady]);
 
   return {
     mapRef,
