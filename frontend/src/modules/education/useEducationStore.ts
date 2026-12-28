@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerCityResetCallback } from '../../store/useCommandStore';
 import type { PlacementFacilityType } from './types';
 
 interface EducationState {
@@ -64,3 +65,11 @@ export const useEducationStore = create<EducationState>((set) => ({
 
   setIsMutating: (isMutating) => set({ isMutating }),
 }));
+
+registerCityResetCallback(() => {
+  useEducationStore.setState({
+    selectedFacilityId: null,
+    placementMode: false,
+    isMutating: false,
+  });
+});

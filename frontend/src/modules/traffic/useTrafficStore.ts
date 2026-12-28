@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerCityResetCallback } from '../../store/useCommandStore';
 
 interface TrafficState {
   selectedEdgeId: string | null;
@@ -58,3 +59,10 @@ export const useTrafficStore = create<TrafficState>((set) => ({
 
   setIsMutating: (isMutating) => set({ isMutating }),
 }));
+
+registerCityResetCallback(() => {
+  useTrafficStore.setState({
+    selectedEdgeId: null,
+    isMutating: false,
+  });
+});

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerCityResetCallback } from '../../store/useCommandStore';
 
 interface CrisisState {
   selectedStepIndex: number | null;
@@ -39,3 +40,11 @@ export const useCrisisStore = create<CrisisState>((set) => ({
 
   setIsMutating: (isMutating) => set({ isMutating }),
 }));
+
+registerCityResetCallback(() => {
+  useCrisisStore.setState({
+    selectedStepIndex: null,
+    compareModalOpen: false,
+    isMutating: false,
+  });
+});

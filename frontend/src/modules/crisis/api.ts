@@ -1,56 +1,41 @@
-import { API_BASE, withActiveCity } from '../../lib/api';
+import { requestJson } from '../../lib/httpClient';
 import type {
   CascadePresetsResponse,
   CascadeStatusResponse,
   ScenarioCompareResponse,
 } from './types';
 
-async function requestCascadeJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${withActiveCity(path)}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
+export const fetchCascadePresets = (): Promise<CascadePresetsResponse> =>
+  requestJson<CascadePresetsResponse>('/cascade/presets', undefined, 'Cascade API');
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Cascade API ${res.status} (${path}): ${text || res.statusText}`);
-  }
+export const fetchCascadeStatus = (): Promise<CascadeStatusResponse> =>
+  requestJson<CascadeStatusResponse>('/cascade/status', undefined, 'Cascade API');
 
-  return (await res.json()) as T;
-}
+export const runCascadePreset = (presetId: string): Promise<CascadeStatusResponse> =>
+  requestJson<CascadeStatusResponse>(
+    '/cascade/run',
+    { method: 'POST', body: JSON.stringify({ preset_id: presetId }) },
+    'Cascade API',
+  );
 
-export async function fetchCascadePresets(): Promise<CascadePresetsResponse> {
-  return requestCascadeJson<CascadePresetsResponse>('/cascade/presets');
-}
+export const resetCascadeSimulation = (): Promise<CascadeStatusResponse> =>
+  requestJson<CascadeStatusResponse>(
+    '/cascade/reset',
+    { method: 'POST', body: JSON.stringify({}) },
+    'Cascade API',
+  );
 
-export async function fetchCascadeStatus(): Promise<CascadeStatusResponse> {
-  return requestCascadeJson<CascadeStatusResponse>('/cascade/status');
-}
-
-export async function runCascadePreset(presetId: string): Promise<CascadeStatusResponse> {
-  return requestCascadeJson<CascadeStatusResponse>('/cascade/run', {
-    method: 'POST',
-    body: JSON.stringify({ preset_id: presetId }),
-  });
-}
-
-export async function resetCascadeSimulation(): Promise<CascadeStatusResponse> {
-  return requestCascadeJson<CascadeStatusResponse>('/cascade/reset', {
-    method: 'POST',
-    body: JSON.stringify({}),
-  });
-}
-
-export async function compareScenarios(
+export const compareScenarios = (
   scenarioAId: string,
   scenarioBId: string,
-): Promise<ScenarioCompareResponse> {
+): Promise<ScenarioCompareResponse> => {
   const params = new URLSearchParams({
     scenario_a_id: scenarioAId,
     scenario_b_id: scenarioBId,
   });
-  return requestCascadeJson<ScenarioCompareResponse>(`/cascade/compare?${params.toString()}`);
-}
+  return requestJson<ScenarioCompareResponse>(
+    `/cascade/compare?${params.toString()}`,
+    undefined,
+    'Cascade API',
+  );
+};

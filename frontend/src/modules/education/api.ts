@@ -1,4 +1,4 @@
-import { API_BASE, withActiveCity } from '../../lib/api';
+import { buildNetworkQueryString, requestJson } from '../../lib/httpClient';
 import type {
   EducationApiDistrict,
   EducationNetworkResponse,
@@ -7,63 +7,40 @@ import type {
   SimulateRushHourPayload,
 } from './types';
 
-async function requestEducationJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${withActiveCity(path)}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Education API ${res.status} (${path}): ${text || res.statusText}`);
-  }
-
-  return (await res.json()) as T;
-}
-
-export async function fetchEducationNetwork(
+export const fetchEducationNetwork = (
   district: EducationApiDistrict = 'all',
   lod: 0 | 1 | 2 = 2,
   bbox?: string | null,
-): Promise<EducationNetworkResponse> {
-  const params = new URLSearchParams({
-    district,
-    lod: String(lod),
-  });
-  if (bbox) {
-    params.set('bbox', bbox);
-  }
-  return requestEducationJson<EducationNetworkResponse>(
-    `/education/network?${params.toString()}`,
+): Promise<EducationNetworkResponse> =>
+  requestJson<EducationNetworkResponse>(
+    `/education/network?${buildNetworkQueryString(district, lod, bbox)}`,
+    undefined,
+    'Education API',
   );
-}
 
-export async function simulateEducationPlace(
+export const simulateEducationPlace = (
   payload: SimulatePlaceFacilityPayload,
-): Promise<EducationNetworkResponse> {
-  return requestEducationJson<EducationNetworkResponse>('/education/simulate/place', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<EducationNetworkResponse> =>
+  requestJson<EducationNetworkResponse>(
+    '/education/simulate/place',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Education API',
+  );
 
-export async function simulateEducationRushHour(
+export const simulateEducationRushHour = (
   payload: SimulateRushHourPayload,
-): Promise<EducationNetworkResponse> {
-  return requestEducationJson<EducationNetworkResponse>('/education/simulate/rush-hour', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<EducationNetworkResponse> =>
+  requestJson<EducationNetworkResponse>(
+    '/education/simulate/rush-hour',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Education API',
+  );
 
-export async function resetEducationSimulation(
+export const resetEducationSimulation = (
   payload: ResetEducationSimPayload = { district: 'all' },
-): Promise<EducationNetworkResponse> {
-  return requestEducationJson<EducationNetworkResponse>('/education/simulate/reset', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<EducationNetworkResponse> =>
+  requestJson<EducationNetworkResponse>(
+    '/education/simulate/reset',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Education API',
+  );

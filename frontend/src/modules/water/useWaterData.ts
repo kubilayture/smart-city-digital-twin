@@ -1,10 +1,4 @@
-import { useEffect } from 'react';
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   fetchWaterDams,
   fetchWaterNetwork,
@@ -14,20 +8,17 @@ import {
 } from './api';
 import { useWaterStore } from './useWaterStore';
 import { useCommandStore } from '../../store/useCommandStore';
-import { updatePerfMeta } from '../../lib/usePerfTelemetry';
-import { markLocalSimMutation } from '../../lib/ws';
+import {
+  buildDomainNetworkKey,
+  createDomainNetworkQueryHook,
+  useDomainMutationHelpers,
+} from '../../lib/createDomainNetworkHooks';
 import type {
   SimulateBurstPayload,
   SimulateValvePayload,
   WaterDistrictFilter,
   WaterNetworkResponse,
 } from './types';
-
-type WithProjectionMeta<T> = T & {
-  meta?: {
-    culled_ratio_pct?: number;
-  };
-};
 
 export const WATER_QUERY_KEYS = {
   dams: (city = 'istanbul') => ['water-dams', city] as const,
@@ -36,7 +27,7 @@ export const WATER_QUERY_KEYS = {
     district: WaterDistrictFilter = 'all',
     lod: 0 | 1 | 2 = 2,
     bbox: string | null = null,
-  ) => ['water-network', city, district, lod, bbox] as const,
+  ) => buildDomainNetworkKey('water-network', city, district, lod, bbox),
 };
 
 export function useWaterDamsQuery(enabled = true) {
@@ -51,97 +42,30 @@ export function useWaterDamsQuery(enabled = true) {
   });
 }
 
-export function useWaterNetworkQuery(
-  enabled = true,
-  district: WaterDistrictFilter = 'all',
-) {
-  const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const viewportLod = useCommandStore((s) => s.viewportLod);
-  const viewportBbox = useCommandStore((s) => s.viewportBbox);
-  const effectiveBbox = viewportLod === 0 ? null : viewportBbox;
-
-  const query = useQuery({
-    queryKey: WATER_QUERY_KEYS.network(
-      activeCitySlug,
-      district,
-      viewportLod,
-      effectiveBbox,
-    ),
-    queryFn: async () => {
-      const data = (await fetchWaterNetwork(
-        district,
-        viewportLod,
-        effectiveBbox,
-      )) as WithProjectionMeta<WaterNetworkResponse>;
-      if (typeof data?.meta?.culled_ratio_pct === 'number') {
-        updatePerfMeta({ culledRatioPct: data.meta.culled_ratio_pct });
-      }
-      return data;
-    },
-    enabled,
-    placeholderData: keepPreviousData,
-    staleTime: 15_000,
-    retry: 1,
-  });
-
-  useEffect(() => {
-    if (!enabled) return;
-    const meta = (query.data as WithProjectionMeta<WaterNetworkResponse> | undefined)?.meta;
-    if (typeof meta?.culled_ratio_pct === 'number') {
-      updatePerfMeta({ culledRatioPct: meta.culled_ratio_pct });
-    }
-  }, [enabled, query.data]);
-
-  return query;
-}
+export const useWaterNetworkQuery = createDomainNetworkQueryHook<
+  WaterNetworkResponse,
+  WaterDistrictFilter
+>({
+  domain: 'water',
+  queryPrefix: 'water-network',
+  errorTitle: 'Su Simülasyonu Hatası',
+  fetcher: fetchWaterNetwork,
+});
 
 export function useWaterSimMutations() {
-  const queryClient = useQueryClient();
-  const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const addAlert = useCommandStore((s) => s.addAlert);
   const setIsMutating = useWaterStore((s) => s.setIsMutating);
-
-  const reportError = (err: unknown) => {
-    addAlert(
-      {
-        id: `err-water-${Date.now()}`,
-        title: 'Su Simülasyonu Hatası',
-        message: err instanceof Error ? err.message : 'İşlem tamamlanamadı.',
-        domain: 'water',
-        severity: 'warning',
-        created_at: new Date().toISOString(),
-        acknowledged: true,
-      },
-      true,
-    );
-  };
-
-  const applyUpdatedNetwork = (updated: WaterNetworkResponse) => {
-    markLocalSimMutation('water');
-    const { viewportLod, viewportBbox } = useCommandStore.getState();
-    const effectiveBbox = viewportLod === 0 ? null : viewportBbox;
-    const activeKey = WATER_QUERY_KEYS.network(
-      activeCitySlug,
-      'all',
-      viewportLod,
-      effectiveBbox,
-    );
-    queryClient.setQueryData(activeKey, updated);
-    queryClient.invalidateQueries({
-      queryKey: ['water-network', activeCitySlug],
-      predicate: (q) =>
-        q.queryKey[2] !== activeKey[2] ||
-        q.queryKey[3] !== activeKey[3] ||
-        q.queryKey[4] !== activeKey[4],
+  const { reportError, applyUpdatedNetwork, markMutating } =
+    useDomainMutationHelpers<WaterNetworkResponse>({
+      domain: 'water',
+      queryPrefix: 'water-network',
+      errorTitle: 'Su Simülasyonu Hatası',
     });
-    queryClient.invalidateQueries({ queryKey: ['overview-kpis', activeCitySlug] });
-  };
 
   const valveMutation = useMutation({
     mutationFn: (payload: SimulateValvePayload) =>
       simulateWaterValve({ district: 'all', ...payload }),
     onMutate: () => {
-      markLocalSimMutation('water');
+      markMutating();
       setIsMutating(true);
     },
     onSuccess: applyUpdatedNetwork,
@@ -153,7 +77,7 @@ export function useWaterSimMutations() {
     mutationFn: (payload: SimulateBurstPayload) =>
       simulateWaterBurst({ district: 'all', ...payload }),
     onMutate: () => {
-      markLocalSimMutation('water');
+      markMutating();
       setIsMutating(true);
     },
     onSuccess: applyUpdatedNetwork,
@@ -165,7 +89,7 @@ export function useWaterSimMutations() {
     mutationFn: (district: WaterDistrictFilter = 'all') =>
       resetWaterSimulation({ district }),
     onMutate: () => {
-      markLocalSimMutation('water');
+      markMutating();
       setIsMutating(true);
     },
     onSuccess: applyUpdatedNetwork,

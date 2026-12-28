@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerCityResetCallback } from '../../store/useCommandStore';
 
 interface HealthState {
   selectedFacilityId: string | null;
@@ -58,3 +59,11 @@ export const useHealthStore = create<HealthState>((set) => ({
 
   setIsMutating: (isMutating) => set({ isMutating }),
 }));
+
+registerCityResetCallback(() => {
+  useHealthStore.setState({
+    selectedFacilityId: null,
+    isochronePinMode: false,
+    isMutating: false,
+  });
+});

@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { fetchCopilotSuggestions, sendCopilotCommand } from '../../lib/api';
+import { invalidateAllCityModules } from '../../lib/queryInvalidation';
 import { useCommandStore } from '../../store/useCommandStore';
 import { cn } from '../../lib/utils';
 import type { CopilotBriefingCard } from '../../types';
@@ -97,13 +98,7 @@ export function CopilotDrawer() {
       }
 
       // Refresh active city's simulation caches immediately
-      queryClient.invalidateQueries({ queryKey: ['water-network', activeCitySlug] });
-      queryClient.invalidateQueries({ queryKey: ['traffic-network', activeCitySlug] });
-      queryClient.invalidateQueries({ queryKey: ['energy-network', activeCitySlug] });
-      queryClient.invalidateQueries({ queryKey: ['health-network', activeCitySlug] });
-      queryClient.invalidateQueries({ queryKey: ['education-network', activeCitySlug] });
-      queryClient.invalidateQueries({ queryKey: ['cascade-status', activeCitySlug] });
-      queryClient.invalidateQueries({ queryKey: ['overview-kpis', activeCitySlug] });
+      invalidateAllCityModules(queryClient, activeCitySlug);
     },
     onError: (err: Error) => {
       setMessages((prev) => [

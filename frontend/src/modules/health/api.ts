@@ -1,4 +1,4 @@
-import { API_BASE, withActiveCity } from '../../lib/api';
+import { buildNetworkQueryString, requestJson } from '../../lib/httpClient';
 import type {
   HealthApiDistrict,
   HealthNetworkResponse,
@@ -7,63 +7,40 @@ import type {
   SimulateSurgePayload,
 } from './types';
 
-async function requestHealthJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${withActiveCity(path)}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Health API ${res.status} (${path}): ${text || res.statusText}`);
-  }
-
-  return (await res.json()) as T;
-}
-
-export async function fetchHealthNetwork(
+export const fetchHealthNetwork = (
   district: HealthApiDistrict = 'all',
   lod: 0 | 1 | 2 = 2,
   bbox?: string | null,
-): Promise<HealthNetworkResponse> {
-  const params = new URLSearchParams({
-    district,
-    lod: String(lod),
-  });
-  if (bbox) {
-    params.set('bbox', bbox);
-  }
-  return requestHealthJson<HealthNetworkResponse>(
-    `/health/network?${params.toString()}`,
+): Promise<HealthNetworkResponse> =>
+  requestJson<HealthNetworkResponse>(
+    `/health/network?${buildNetworkQueryString(district, lod, bbox)}`,
+    undefined,
+    'Health API',
   );
-}
 
-export async function simulateHealthIsochrone(
+export const simulateHealthIsochrone = (
   payload: SimulateIsochronePayload,
-): Promise<HealthNetworkResponse> {
-  return requestHealthJson<HealthNetworkResponse>('/health/simulate/isochrone', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<HealthNetworkResponse> =>
+  requestJson<HealthNetworkResponse>(
+    '/health/simulate/isochrone',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Health API',
+  );
 
-export async function simulateHealthSurge(
+export const simulateHealthSurge = (
   payload: SimulateSurgePayload,
-): Promise<HealthNetworkResponse> {
-  return requestHealthJson<HealthNetworkResponse>('/health/simulate/surge', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<HealthNetworkResponse> =>
+  requestJson<HealthNetworkResponse>(
+    '/health/simulate/surge',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Health API',
+  );
 
-export async function resetHealthSimulation(
+export const resetHealthSimulation = (
   payload: ResetHealthSimPayload = { district: 'all' },
-): Promise<HealthNetworkResponse> {
-  return requestHealthJson<HealthNetworkResponse>('/health/simulate/reset', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<HealthNetworkResponse> =>
+  requestJson<HealthNetworkResponse>(
+    '/health/simulate/reset',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Health API',
+  );

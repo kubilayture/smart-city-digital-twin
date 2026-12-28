@@ -1,6 +1,7 @@
 /**
- * Complete Turkish district display-name registry for Istanbul (39 districts)
- * and Ankara (25 districts), plus consistent Turkish number formatters.
+ * Dynamic multi-city Turkish district display-name registry.
+ * Pre-seeded with Istanbul (39) and Ankara (25) for instant render before GeoJSON arrives,
+ * and hydrated dynamically from `/api/v1/geo/districts` for any city added in the future.
  */
 
 export const ISTANBUL_DISTRICTS_TR: Record<string, string> = {
@@ -99,25 +100,50 @@ export const ANKARA_ALL_DISTRICTS: DistrictEntry[] = Object.entries(ANKARA_DISTR
   .map(([slug, name]) => ({ slug, name }))
   .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
 
+const dynamicDistrictsByCity = new Map<string, DistrictEntry[]>([
+  ['istanbul', ISTANBUL_ALL_DISTRICTS],
+  ['ankara', ANKARA_ALL_DISTRICTS],
+]);
+
+/** Hydrate city districts dynamically when GeoJSON is fetched from `/api/v1/geo/districts`. */
+export function hydrateCityDistricts(citySlug: string, entries: DistrictEntry[]): void {
+  const key = (citySlug || '').trim().toLowerCase();
+  if (!key || entries.length === 0) return;
+
+  const deduped = new Map<string, DistrictEntry>();
+  for (const existing of dynamicDistrictsByCity.get(key) ?? []) {
+    deduped.set(existing.slug.toLowerCase(), existing);
+  }
+  for (const item of entries) {
+    const slugKey = item.slug.trim().toLowerCase();
+    if (!slugKey) continue;
+    const displayName = ALL_DISTRICTS_TR[slugKey] ?? item.name.trim();
+    ALL_DISTRICTS_TR[slugKey] = displayName;
+    deduped.set(slugKey, { slug: slugKey, name: displayName });
+  }
+  dynamicDistrictsByCity.set(
+    key,
+    Array.from(deduped.values()).sort((a, b) => a.name.localeCompare(b.name, 'tr')),
+  );
+}
+
 export function getDistrictsForCity(citySlug?: string | null): DistrictEntry[] {
   const key = (citySlug || 'istanbul').trim().toLowerCase();
-  if (key === 'ankara') return ANKARA_ALL_DISTRICTS;
-  return ISTANBUL_ALL_DISTRICTS;
+  return dynamicDistrictsByCity.get(key) ?? [];
 }
 
 /**
- * Resolve any district slug (Istanbul 39, Ankara 25, or special scope)
+ * Resolve any district slug (Istanbul, Ankara, dynamically hydrated city, or special scope)
  * to its proper Turkish display name with full diacritics.
  */
-export function getDistrictNameTr(slug?: string | null): string {
-  if (!slug) return 'İstanbul';
+export function getDistrictNameTr(slug?: string | null, fallback = 'Şehir Geneli'): string {
+  if (!slug) return fallback;
   const raw = slug.trim();
-  if (!raw) return 'İstanbul';
+  if (!raw) return fallback;
   const key = raw.toLowerCase();
   if (key in ALL_DISTRICTS_TR) {
     return ALL_DISTRICTS_TR[key];
   }
-  // Fallback: format unknown slug cleanly with Turkish title casing
   return raw
     .split(/[-_\s]+/)
     .filter(Boolean)

@@ -1,4 +1,7 @@
 import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
+import { getPolylineMidpoint, isFiniteCoord } from '../../lib/geoUtils';
+
+export { isFiniteCoord };
 import type {
   EnergyEdgeStatus,
   EnergyEdgeType,
@@ -193,22 +196,8 @@ export function isHospitalFacility(facilityType: string, domain?: string): boole
   return ft.includes('hospital') || ft.includes('hastane') || dm === 'health';
 }
 
-export function isFiniteCoord(lng: unknown, lat: unknown): boolean {
-  return (
-    typeof lng === 'number' &&
-    typeof lat === 'number' &&
-    Number.isFinite(lng) &&
-    Number.isFinite(lat) &&
-    Math.abs(lng) <= 180 &&
-    Math.abs(lat) <= 90
-  );
-}
-
 export function getEnergyPolylineMidpoint(
   coordinates?: [number, number][],
 ): [number, number] | null {
-  if (!Array.isArray(coordinates) || coordinates.length === 0) return null;
-  const mid = coordinates[Math.floor(coordinates.length / 2)];
-  if (!mid || !isFiniteCoord(mid[0], mid[1])) return null;
-  return [mid[0], mid[1]];
+  return getPolylineMidpoint(coordinates);
 }

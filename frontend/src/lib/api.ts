@@ -18,40 +18,11 @@ import type {
   TelemetryTimelineResponse,
 } from '../types';
 import { useCommandStore } from '../store/useCommandStore';
+import { API_BASE, requestJson, withActiveCity } from './httpClient';
+import { hydrateCityDistricts } from './districts';
 import { normalizeSeverity } from './utils';
 
-export const API_BASE = (import.meta.env.VITE_API_BASE || '/api/v1').replace(/\/$/, '');
-
-/** Append `?city=<activeCitySlug>` to any API path unless already specified. */
-export function withActiveCity(path: string, explicitCity?: string): string {
-  const city = explicitCity || useCommandStore.getState().activeCitySlug || 'istanbul';
-  if (/[?&]city=/.test(path) || path.startsWith('/cities')) {
-    return path;
-  }
-  const sep = path.includes('?') ? '&' : '?';
-  return `${path}${sep}city=${encodeURIComponent(city)}`;
-}
-
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${withActiveCity(path)}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`API ${res.status} (${path}): ${text || res.statusText}`);
-  }
-
-  if (res.status === 204) {
-    return undefined as T;
-  }
-
-  return (await res.json()) as T;
-}
+export { API_BASE, requestJson, withActiveCity };
 
 export async function fetchCities(): Promise<CitiesResponse> {
   return requestJson<CitiesResponse>('/cities');
@@ -69,7 +40,22 @@ export async function fetchDistrictsGeoJson(
   if (bbox) {
     params.set('bbox', bbox);
   }
-  return requestJson<DistrictFeatureCollection>(`/geo/districts?${params.toString()}`);
+  const collection = await requestJson<DistrictFeatureCollection>(
+    `/geo/districts?${params.toString()}`,
+  );
+  if (collection?.features?.length) {
+    const citySlug = useCommandStore.getState().activeCitySlug || 'istanbul';
+    hydrateCityDistricts(
+      citySlug,
+      collection.features
+        .map((f) => ({
+          slug: String(f.properties?.slug ?? '').trim(),
+          name: String(f.properties?.name ?? f.properties?.slug ?? '').trim(),
+        }))
+        .filter((entry) => Boolean(entry.slug)),
+    );
+  }
+  return collection;
 }
 
 export async function fetchNeighborhoodsGeoJson(
@@ -136,7 +122,9 @@ export async function createScenario(payload: CreateScenarioPayload): Promise<Sc
   });
 }
 
-export async function applyScenario(id: string | number): Promise<{ status: string; replayed: boolean; scenario: ScenarioItem }> {
+export async function applyScenario(
+  id: string | number,
+): Promise<{ status: string; replayed: boolean; scenario: ScenarioItem }> {
   return requestJson(`/scenarios/${encodeURIComponent(String(id))}/apply`, {
     method: 'POST',
   });

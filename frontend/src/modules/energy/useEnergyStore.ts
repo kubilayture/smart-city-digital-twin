@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerCityResetCallback } from '../../store/useCommandStore';
 
 interface EnergyState {
   selectedNodeId: string | null;
@@ -47,3 +48,10 @@ export const useEnergyStore = create<EnergyState>((set) => ({
 
   setIsMutating: (isMutating) => set({ isMutating }),
 }));
+
+registerCityResetCallback(() => {
+  useEnergyStore.setState({
+    selectedNodeId: null,
+    isMutating: false,
+  });
+});

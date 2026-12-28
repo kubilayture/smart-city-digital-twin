@@ -1,4 +1,4 @@
-import { API_BASE, withActiveCity } from '../../lib/api';
+import { buildNetworkQueryString, requestJson } from '../../lib/httpClient';
 import type {
   ResetWaterSimPayload,
   SimulateBurstPayload,
@@ -8,67 +8,39 @@ import type {
   WaterNetworkResponse,
 } from './types';
 
-async function requestWaterJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${withActiveCity(path)}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
+export const fetchWaterDams = (): Promise<WaterDamsResponse> =>
+  requestJson<WaterDamsResponse>('/water/dams', undefined, 'Water API');
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Water API ${res.status} (${path}): ${text || res.statusText}`);
-  }
-
-  return (await res.json()) as T;
-}
-
-export async function fetchWaterDams(): Promise<WaterDamsResponse> {
-  return requestWaterJson<WaterDamsResponse>('/water/dams');
-}
-
-export async function fetchWaterNetwork(
+export const fetchWaterNetwork = (
   district: WaterDistrictFilter = 'all',
   lod: 0 | 1 | 2 = 2,
   bbox?: string | null,
-): Promise<WaterNetworkResponse> {
-  const params = new URLSearchParams({
-    district,
-    lod: String(lod),
-  });
-  if (bbox) {
-    params.set('bbox', bbox);
-  }
-  return requestWaterJson<WaterNetworkResponse>(
-    `/water/network?${params.toString()}`,
+): Promise<WaterNetworkResponse> =>
+  requestJson<WaterNetworkResponse>(
+    `/water/network?${buildNetworkQueryString(district, lod, bbox)}`,
+    undefined,
+    'Water API',
   );
-}
 
-export async function simulateWaterValve(
-  payload: SimulateValvePayload,
-): Promise<WaterNetworkResponse> {
-  return requestWaterJson<WaterNetworkResponse>('/water/simulate/valve', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+export const simulateWaterValve = (payload: SimulateValvePayload): Promise<WaterNetworkResponse> =>
+  requestJson<WaterNetworkResponse>(
+    '/water/simulate/valve',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Water API',
+  );
 
-export async function simulateWaterBurst(
-  payload: SimulateBurstPayload,
-): Promise<WaterNetworkResponse> {
-  return requestWaterJson<WaterNetworkResponse>('/water/simulate/burst', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+export const simulateWaterBurst = (payload: SimulateBurstPayload): Promise<WaterNetworkResponse> =>
+  requestJson<WaterNetworkResponse>(
+    '/water/simulate/burst',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Water API',
+  );
 
-export async function resetWaterSimulation(
+export const resetWaterSimulation = (
   payload: ResetWaterSimPayload = { district: 'all' },
-): Promise<WaterNetworkResponse> {
-  return requestWaterJson<WaterNetworkResponse>('/water/simulate/reset', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<WaterNetworkResponse> =>
+  requestJson<WaterNetworkResponse>(
+    '/water/simulate/reset',
+    { method: 'POST', body: JSON.stringify(payload) },
+    'Water API',
+  );

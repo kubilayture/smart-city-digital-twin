@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerCityResetCallback } from '../../store/useCommandStore';
 
 interface WaterState {
   selectedValveId: string | null;
@@ -55,3 +56,12 @@ export const useWaterStore = create<WaterState>((set) => ({
 
   setIsMutating: (isMutating) => set({ isMutating }),
 }));
+
+registerCityResetCallback(() => {
+  useWaterStore.setState({
+    selectedValveId: null,
+    selectedEdgeId: null,
+    selectedDamId: null,
+    isMutating: false,
+  });
+});

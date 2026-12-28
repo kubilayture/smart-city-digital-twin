@@ -1,5 +1,9 @@
 import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
+import { isFiniteCoord, safeFixed, safeNum } from '../../lib/geoUtils';
+import type { CityManifest } from '../../types';
 import type { HealthFacility, HealthFacilityStatus } from './types';
+
+export { isFiniteCoord, safeFixed, safeNum };
 
 export const HEALTH_DISTRICT_LABELS_TR: Record<string, string> = {
   ...ALL_DISTRICTS_TR,
@@ -60,7 +64,7 @@ export const HOSPITAL_STATUS_META: Record<
 export interface IncidentPreset {
   id: string;
   label: string;
-  district_slug: 'kadikoy' | 'besiktas' | 'fatih';
+  district_slug: string;
   origin_name: string;
   lng: number;
   lat: number;
@@ -93,24 +97,12 @@ export const HEALTH_INCIDENT_PRESETS: IncidentPreset[] = [
   },
 ];
 
-export function safeNum(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-export function safeFixed(value: unknown, digits = 1, fallback = '0'): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return value.toFixed(digits);
-}
-
-export function isFiniteCoord(lng: unknown, lat: unknown): boolean {
-  return (
-    typeof lng === 'number' &&
-    typeof lat === 'number' &&
-    Number.isFinite(lng) &&
-    Number.isFinite(lat) &&
-    Math.abs(lng) <= 180 &&
-    Math.abs(lat) <= 90
-  );
+export function getHealthIncidentPresets(activeCity?: CityManifest | null): IncidentPreset[] {
+  const manifestPresets = activeCity?.demo_presets?.health_incidents;
+  if (Array.isArray(manifestPresets) && manifestPresets.length > 0) {
+    return manifestPresets;
+  }
+  return HEALTH_INCIDENT_PRESETS;
 }
 
 export function getFacilityTypeLabelTr(facilityType?: string): string {

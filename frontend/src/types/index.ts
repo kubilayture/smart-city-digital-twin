@@ -33,6 +33,45 @@ export interface CityPilotManifest {
   default_energy_demo_label?: string;
 }
 
+export interface SkylineLandmark {
+  name: string;
+  lng: number;
+  lat: number;
+  height?: number;
+  height_m?: number;
+  radius?: number;
+  radius_m?: number;
+  color?: [number, number, number];
+  landmark?: boolean;
+}
+
+export interface CityDemoIncidentPreset {
+  id: string;
+  label: string;
+  district_slug: string;
+  origin_name: string;
+  lng: number;
+  lat: number;
+}
+
+export interface CityDemoDeficitPreset {
+  id: string;
+  label: string;
+  district_slug: string;
+  neighborhood: string;
+  default_name_prefix: string;
+  lng: number;
+  lat: number;
+}
+
+export interface CityDemoPresets {
+  health_incidents?: CityDemoIncidentPreset[];
+  education_deficits?: CityDemoDeficitPreset[];
+  energy_base_mw?: number;
+  energy_load_presets?: Array<{ value: number; label: string }>;
+  [key: string]: unknown;
+}
+
 export interface CityManifest {
   slug: string;
   name: string;
@@ -59,6 +98,8 @@ export interface CityManifest {
     base_url?: string | null;
   };
   weather_coords?: { lat: number; lng: number };
+  landmarks?: SkylineLandmark[];
+  demo_presets?: CityDemoPresets;
   enabled: boolean;
 }
 
@@ -90,7 +131,8 @@ export interface ModuleKpi {
 export interface OverviewKpisResponse {
   timestamp: string;
   city: string;
-  active_scenario?: string | null;
+  city_slug?: string;
+  active_scenario?: string | { id: string; name: string; domain?: string } | null;
   modules: Record<DomainKey, ModuleKpi>;
   totals: {
     districts: number;
@@ -145,11 +187,13 @@ export type AlertSeverity = 'critical' | 'warning' | 'info';
 
 export interface AlertItem {
   id: string | number;
+  city?: string;
   title: string;
   message: string;
   domain: string;
   severity: AlertSeverity;
   district?: string;
+  affected_summary?: Record<string, unknown>;
   created_at: string;
   acknowledged: boolean;
   acknowledged_at?: string | null;
@@ -157,10 +201,13 @@ export interface AlertItem {
 
 export interface ScenarioItem {
   id: string | number;
+  city?: string;
   name: string;
   description?: string;
   domain?: string;
+  actions?: unknown[];
   parameters?: Record<string, unknown>;
+  result_summary?: Record<string, unknown>;
   created_at?: string;
   is_active?: boolean;
 }

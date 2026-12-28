@@ -8,6 +8,8 @@ import {
 } from './api';
 import { useCrisisStore } from './useCrisisStore';
 import { useCommandStore } from '../../store/useCommandStore';
+import { invalidateAllCityModules } from '../../lib/queryInvalidation';
+import { markLocalSimMutation } from '../../lib/ws';
 
 export const CRISIS_QUERY_KEYS = {
   presets: (city = 'istanbul') => ['cascade-presets', city] as const,
@@ -15,17 +17,6 @@ export const CRISIS_QUERY_KEYS = {
   compare: (city: string, aId: string, bId: string) =>
     ['cascade-compare', city, aId, bId] as const,
 };
-
-function invalidateAllModules(queryClient: ReturnType<typeof useQueryClient>, city: string) {
-  queryClient.invalidateQueries({ queryKey: ['cascade-status', city] });
-  queryClient.invalidateQueries({ queryKey: ['water-network', city] });
-  queryClient.invalidateQueries({ queryKey: ['water-dams', city] });
-  queryClient.invalidateQueries({ queryKey: ['traffic-network', city] });
-  queryClient.invalidateQueries({ queryKey: ['energy-network', city] });
-  queryClient.invalidateQueries({ queryKey: ['health-network', city] });
-  queryClient.invalidateQueries({ queryKey: ['education-network', city] });
-  queryClient.invalidateQueries({ queryKey: ['overview-kpis', city] });
-}
 
 export function useCascadePresetsQuery(enabled = true) {
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
@@ -90,8 +81,12 @@ export function useCascadeSimMutations() {
 
   const runMutation = useMutation({
     mutationFn: (presetId: string) => runCascadePreset(presetId),
-    onMutate: () => setIsMutating(true),
+    onMutate: () => {
+      markLocalSimMutation('crisis');
+      setIsMutating(true);
+    },
     onSuccess: (updated) => {
+      markLocalSimMutation('crisis');
       queryClient.setQueryData(CRISIS_QUERY_KEYS.status(activeCitySlug), updated);
       setSelectedStepIndex(null);
       if (updated.active_preset) {
@@ -103,7 +98,7 @@ export function useCascadeSimMutations() {
           updated_at: updated.timestamp || new Date().toISOString(),
         });
       }
-      invalidateAllModules(queryClient, activeCitySlug);
+      invalidateAllCityModules(queryClient, activeCitySlug);
     },
     onError: reportError,
     onSettled: () => setIsMutating(false),
@@ -111,12 +106,16 @@ export function useCascadeSimMutations() {
 
   const resetMutation = useMutation({
     mutationFn: () => resetCascadeSimulation(),
-    onMutate: () => setIsMutating(true),
+    onMutate: () => {
+      markLocalSimMutation('crisis');
+      setIsMutating(true);
+    },
     onSuccess: (updated) => {
+      markLocalSimMutation('crisis');
       queryClient.setQueryData(CRISIS_QUERY_KEYS.status(activeCitySlug), updated);
       setSelectedStepIndex(null);
       setSimState(null);
-      invalidateAllModules(queryClient, activeCitySlug);
+      invalidateAllCityModules(queryClient, activeCitySlug);
     },
     onError: reportError,
     onSettled: () => setIsMutating(false),

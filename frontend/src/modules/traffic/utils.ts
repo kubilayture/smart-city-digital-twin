@@ -1,4 +1,7 @@
 import { ALL_DISTRICTS_TR, getDistrictNameTr } from '../../lib/districts';
+import { getPolylineMidpoint } from '../../lib/geoUtils';
+
+export { getPolylineMidpoint };
 import type {
   TrafficEdge,
   TrafficEdgeStatus,
@@ -135,22 +138,7 @@ export function getCongestionColorHex(congestionIndex: number): string {
 }
 
 export function getTrafficEdgeMidpoint(edge: TrafficEdge): [number, number] | null {
-  const coords = edge.coordinates;
-  if (!coords || coords.length === 0) return null;
-  if (coords.length === 1) return [coords[0][0], coords[0][1]];
-  const midIdx = Math.floor(coords.length / 2);
-  const a = coords[Math.max(0, midIdx - 1)];
-  const b = coords[midIdx];
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-}
-
-export function getPolylineMidpoint(coords?: [number, number][]): [number, number] | null {
-  if (!coords || coords.length === 0) return null;
-  if (coords.length === 1) return [coords[0][0], coords[0][1]];
-  const midIdx = Math.floor(coords.length / 2);
-  const a = coords[Math.max(0, midIdx - 1)];
-  const b = coords[midIdx];
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  return getPolylineMidpoint(edge.coordinates);
 }
 
 export function isIncidentEdge(edge: TrafficEdge): boolean {

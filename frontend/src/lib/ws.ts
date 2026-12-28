@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCommandStore } from '../store/useCommandStore';
+import { invalidateDomainQueries } from './queryInvalidation';
 import type { AlertItem, SimStatePayload } from '../types';
 
 const LOCAL_MUTATION_SUPPRESS_MS = 800;
@@ -25,11 +26,26 @@ function getWsUrl(): string {
   return `${protocol}${window.location.host}${normalizedPath}`;
 }
 
+function sendCitySubscription(ws: WebSocket | null, citySlug: string): void {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify({ action: 'subscribe', city: citySlug }));
+  } catch {
+    // Ignore transient send errors while closing
+  }
+}
+
 export function useLiveWebSocket(): void {
   const queryClient = useQueryClient();
+  const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
   const reconnectTimerRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const attemptRef = useRef(0);
+
+  // Sync city-scoped WS subscription whenever activeCitySlug changes
+  useEffect(() => {
+    sendCitySubscription(wsRef.current, activeCitySlug);
+  }, [activeCitySlug]);
 
   useEffect(() => {
     let unmounted = false;
@@ -56,7 +72,9 @@ export function useLiveWebSocket(): void {
           return;
         }
         attemptRef.current = 0;
-        useCommandStore.getState().setWsStatus('connected');
+        const current = useCommandStore.getState();
+        current.setWsStatus('connected');
+        sendCitySubscription(ws, current.activeCitySlug);
       };
 
       ws.onmessage = (event) => {
@@ -103,45 +121,24 @@ export function useLiveWebSocket(): void {
               break;
             }
             case 'sim.state': {
+              if (msgCity && msgCity !== current.activeCitySlug) {
+                break;
+              }
               const simPayload = payload as SimStatePayload;
               current.setSimState(simPayload);
               const simDomain = String(simPayload.domain ?? raw.domain ?? '').toLowerCase();
 
-              // Skip redundant query invalidations when this frame echoes a local mutation within 800ms
               const now = Date.now();
               const lastLocalTs = simDomain ? (localMutationTsByDomain.get(simDomain) ?? 0) : 0;
               const isLocalEcho = Boolean(simDomain) && now - lastLocalTs <= LOCAL_MUTATION_SUPPRESS_MS;
 
-              // Keep cross-module cascade status in sync when any domain changes
-              queryClient.invalidateQueries({ queryKey: ['cascade-status'] });
+              queryClient.invalidateQueries({ queryKey: ['cascade-status', current.activeCitySlug] });
               if (isLocalEcho) {
                 break;
               }
 
-              if (simDomain === 'crisis') {
-                queryClient.invalidateQueries({ queryKey: ['water-network'] });
-                queryClient.invalidateQueries({ queryKey: ['water-dams'] });
-                queryClient.invalidateQueries({ queryKey: ['traffic-network'] });
-                queryClient.invalidateQueries({ queryKey: ['energy-network'] });
-                queryClient.invalidateQueries({ queryKey: ['health-network'] });
-                queryClient.invalidateQueries({ queryKey: ['education-network'] });
-                queryClient.invalidateQueries({ queryKey: ['overview-kpis'] });
-              } else if (simDomain === 'water') {
-                queryClient.invalidateQueries({ queryKey: ['water-network'] });
-                queryClient.invalidateQueries({ queryKey: ['water-dams'] });
-                queryClient.invalidateQueries({ queryKey: ['overview-kpis'] });
-              } else if (simDomain === 'traffic') {
-                queryClient.invalidateQueries({ queryKey: ['traffic-network'] });
-                queryClient.invalidateQueries({ queryKey: ['overview-kpis'] });
-              } else if (simDomain === 'energy') {
-                queryClient.invalidateQueries({ queryKey: ['energy-network'] });
-                queryClient.invalidateQueries({ queryKey: ['overview-kpis'] });
-              } else if (simDomain === 'health') {
-                queryClient.invalidateQueries({ queryKey: ['health-network'] });
-                queryClient.invalidateQueries({ queryKey: ['overview-kpis'] });
-              } else if (simDomain === 'education') {
-                queryClient.invalidateQueries({ queryKey: ['education-network'] });
-                queryClient.invalidateQueries({ queryKey: ['overview-kpis'] });
+              if (simDomain) {
+                invalidateDomainQueries(queryClient, simDomain, current.activeCitySlug);
               }
               break;
             }

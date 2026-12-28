@@ -1,5 +1,9 @@
+import { getDistrictNameTr } from '../../lib/districts';
+import { isFiniteCoord, safeFixed, safeNum } from '../../lib/geoUtils';
 import type { DomainKey } from '../../types';
 import type { CrisisRiskLevel } from './types';
+
+export { isFiniteCoord, safeFixed, safeNum };
 
 export const CRISIS_DOMAIN_ORDER: DomainKey[] = [
   'water',
@@ -113,26 +117,6 @@ export const CRISIS_RISK_META: Record<
   },
 };
 
-export function safeNum(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-export function safeFixed(value: unknown, digits = 1, fallback = '0'): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return value.toFixed(digits);
-}
-
-export function isFiniteCoord(lng: unknown, lat: unknown): boolean {
-  return (
-    typeof lng === 'number' &&
-    typeof lat === 'number' &&
-    Number.isFinite(lng) &&
-    Number.isFinite(lat) &&
-    Math.abs(lng) <= 180 &&
-    Math.abs(lat) <= 90
-  );
-}
-
 export function getCrisisDomainMeta(domain?: string): CrisisDomainMeta {
   const key = String(domain ?? '').toLowerCase() as DomainKey;
   return CRISIS_DOMAIN_META[key] ?? CRISIS_DOMAIN_META.energy;
@@ -186,15 +170,9 @@ export function getSeverityBadgeMeta(severity?: string): {
 }
 
 export function getDistrictFocusLabelTr(slug?: string): string {
-  const s = String(slug ?? '').toLowerCase();
-  if (s === 'besiktas') return 'Beşiktaş';
-  if (s === 'kadikoy') return 'Kadıköy';
-  if (s === 'fatih') return 'Fatih';
-  if (s === 'cankaya') return 'Çankaya';
-  if (s === 'yenimahalle') return 'Yenimahalle';
-  if (s === 'ankara') return 'Tüm Ankara';
-  if (s === 'istanbul' || s === 'citywide' || s === 'all') return 'Tüm İstanbul';
-  return slug || 'Şehir Geneli';
+  const s = String(slug ?? '').trim().toLowerCase();
+  if (!s || s === 'citywide' || s === 'all') return 'Şehir Geneli';
+  return getDistrictNameTr(s, 'Şehir Geneli');
 }
 
 export function getPresetShortBarLabel(preset: { id: string; short_title?: string; name: string }): string {
