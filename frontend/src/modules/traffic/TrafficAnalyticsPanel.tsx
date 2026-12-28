@@ -9,6 +9,7 @@ import { DemandPresetSliderCard } from '../../components/analytics/DemandPresetS
 import { EntityDataTable } from '../../components/analytics/EntityDataTable';
 import { TrafficCore3D } from './TrafficCore3D';
 import { TrafficImpactReport } from './TrafficImpactReport';
+import { TrafficTransitDisruptionPanel } from './TrafficTransitDisruptionPanel';
 import { TrafficArteryListCard, TrafficSpeedChart } from './TrafficArteryAndChartSection';
 import { useTrafficStore } from './useTrafficStore';
 import { useTrafficNetworkQuery, useTrafficSimMutations } from './useTrafficData';
@@ -38,6 +39,7 @@ export function TrafficAnalyticsPanel() {
   const { incidentMutation, demandMutation, resetMutation } = useTrafficSimMutations();
 
   const { districtFilter, handleDistrictFilterChange } = useDistrictFilterSync('all');
+  const [trafficSubTab, setTrafficSubTab] = useState<'road' | 'transit'>('road');
   const [onlyProblemRoads, setOnlyProblemRoads] = useState(false);
   const safeFlyTo = useSafeFlyTo();
 
@@ -173,7 +175,34 @@ export function TrafficAnalyticsPanel() {
 
   return (
     <div className="space-y-3">
-      <TrafficCore3D summary={summary} demandMultiplier={demandMultiplier} />
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/75 p-1">
+        {(
+          [
+            { id: 'road', label: 'Karayolu & BPR' },
+            { id: 'transit', label: 'Raylı / BRT Çökmesi' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTrafficSubTab(t.id)}
+            className={cn(
+              'whitespace-nowrap rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition cursor-pointer',
+              trafficSubTab === t.id
+                ? 'border border-amber-400/50 bg-amber-500/20 text-amber-100'
+                : 'border border-transparent text-slate-400 hover:text-slate-100',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {trafficSubTab === 'transit' ? (
+        <TrafficTransitDisruptionPanel />
+      ) : (
+        <>
+          <TrafficCore3D summary={summary} demandMultiplier={demandMultiplier} />
 
       <TrafficImpactReport
         network={network}
@@ -280,6 +309,8 @@ export function TrafficAnalyticsPanel() {
           maxHeightClass="max-h-[240px]"
         />
       </div>
+        </>
+      )}
     </div>
   );
 }

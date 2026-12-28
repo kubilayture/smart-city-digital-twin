@@ -5,7 +5,10 @@ import { ISTANBUL_DARK_STYLE } from '../styles';
 import { CAMERA_PRESETS } from '../cameraPresets';
 import { clearMapHoverTooltipKinds } from '../tooltipStore';
 import { getMapBoundsTuple } from '../mapGeometry';
+import { ensureProceduralBuildingLayers } from '../proceduralFacades';
+import { IconicLandmarks3DLayer } from '../iconicLandmarks3D';
 import { useCommandStore } from '../../store/useCommandStore';
+import { getActiveCityManifest } from '../../store/slices/citySlice';
 import {
   computeLodWithHysteresis,
   expandAndQuantizeBbox,
@@ -150,6 +153,7 @@ export function useMapLibreInstance(
 ): MapLibreInstanceResult {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
+  const landmarksLayerRef = useRef<IconicLandmarks3DLayer | null>(null);
   const lastLodRef = useRef<ViewportLod>(0);
   const lastPaddedBboxRef = useRef<ViewportBbox | null>(null);
   const isDraggingRef = useRef<boolean>(false);
@@ -159,9 +163,11 @@ export function useMapLibreInstance(
   const [mapReady, setMapReady] = useState(false);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
 
+  const activeCity = useCommandStore(getActiveCityManifest);
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
   const cameraTarget = useCommandStore((s) => s.cameraTarget);
   const cameraNonce = useCommandStore((s) => s.cameraNonce);
+  const mapThemeMode = useCommandStore((s) => s.mapThemeMode);
   const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
   const setViewportLodState = useCommandStore((s) => s.setViewportLodState);
 
@@ -333,12 +339,24 @@ export function useMapLibreInstance(
     });
   }, [cameraTarget, cameraNonce]);
 
-  // Toggle true 3D OSM buildings layer
+  // Apply procedural architectural facades, dynamic lighting & iconic 3D landmark meshes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !map.getLayer('buildings-3d')) return;
-    map.setLayoutProperty('buildings-3d', 'visibility', show3DBuildings ? 'visible' : 'none');
-  }, [show3DBuildings, mapReady]);
+    if (!map || !mapReady) return;
+    ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings);
+
+    const landmarks = activeCity.landmarks ?? [];
+    if (!landmarksLayerRef.current) {
+      const layer = new IconicLandmarks3DLayer(landmarks, mapThemeMode, show3DBuildings);
+      landmarksLayerRef.current = layer;
+      if (!map.getLayer(layer.id)) {
+        const beforeLabels = map.getLayer('place-neighbourhood') ? 'place-neighbourhood' : undefined;
+        map.addLayer(layer, beforeLabels);
+      }
+    } else {
+      landmarksLayerRef.current.update(landmarks, mapThemeMode, show3DBuildings);
+    }
+  }, [show3DBuildings, mapThemeMode, activeCity.landmarks, mapReady]);
 
   return {
     mapRef,

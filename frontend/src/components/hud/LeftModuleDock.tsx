@@ -10,8 +10,11 @@ import {
   HeartPulse,
   Layers,
   Map as MapIcon,
+  Moon,
   RotateCcw,
   ShieldAlert,
+  Sun,
+  Sunset,
   Waves,
   Zap,
 } from 'lucide-react';
@@ -34,6 +37,8 @@ export function LeftModuleDock() {
   const activeCity = useCommandStore(getActiveCityManifest);
   const activeModule = useCommandStore((s) => s.activeModule);
   const setActiveModule = useCommandStore((s) => s.setActiveModule);
+  const mapThemeMode = useCommandStore((s) => s.mapThemeMode);
+  const cycleMapThemeMode = useCommandStore((s) => s.cycleMapThemeMode);
   const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
   const show3DColumns = useCommandStore((s) => s.show3DColumns);
   const showMartinMvt = useCommandStore((s) => s.showMartinMvt);
@@ -98,6 +103,31 @@ export function LeftModuleDock() {
         <div className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
           3B Harita
         </div>
+
+        <button
+          type="button"
+          onClick={cycleMapThemeMode}
+          title="3B Atmosfer & Bina Cephe Işığı (Gece / Gün Batımı / Gündüz)"
+          className={cn(
+            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
+            mapThemeMode === 'day'
+              ? 'border border-amber-400/45 bg-amber-500/18 text-amber-200'
+              : mapThemeMode === 'sunset'
+                ? 'border border-orange-400/45 bg-orange-500/18 text-orange-200'
+                : 'border border-indigo-400/35 bg-indigo-500/15 text-indigo-200',
+          )}
+        >
+          {mapThemeMode === 'day' ? (
+            <Sun className="h-3.5 w-3.5 shrink-0" />
+          ) : mapThemeMode === 'sunset' ? (
+            <Sunset className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="hidden md:inline">
+            {mapThemeMode === 'day' ? 'Gündüz' : mapThemeMode === 'sunset' ? 'Gün Batımı' : 'Gece Işığı'}
+          </span>
+        </button>
 
         <button
           type="button"

@@ -1,13 +1,23 @@
 import { create } from 'zustand';
 import { registerCityResetCallback } from '../../store/useCommandStore';
+import type { BudgetOptimizeResponse } from './hazardTypes';
+
+export type CrisisSubTab = 'cascade' | 'earthquake' | 'flood' | 'optimizer';
 
 interface CrisisState {
+  activeSubTab: CrisisSubTab;
+  earthquakePinMode: boolean;
+  optimizerResult: BudgetOptimizeResponse | null;
   selectedStepIndex: number | null;
   showCascadeArcs: boolean;
   showHotspots: boolean;
   compareModalOpen: boolean;
   isMutating: boolean;
 
+  setActiveSubTab: (tab: CrisisSubTab) => void;
+  setEarthquakePinMode: (enabled: boolean) => void;
+  toggleEarthquakePinMode: () => void;
+  setOptimizerResult: (res: BudgetOptimizeResponse | null) => void;
   setSelectedStepIndex: (index: number | null) => void;
   toggleCascadeArcs: () => void;
   setShowCascadeArcs: (show: boolean) => void;
@@ -20,12 +30,20 @@ interface CrisisState {
 }
 
 export const useCrisisStore = create<CrisisState>((set) => ({
+  activeSubTab: 'cascade',
+  earthquakePinMode: false,
+  optimizerResult: null,
   selectedStepIndex: null,
   showCascadeArcs: true,
   showHotspots: true,
   compareModalOpen: false,
   isMutating: false,
 
+  setActiveSubTab: (activeSubTab) =>
+    set({ activeSubTab, earthquakePinMode: activeSubTab === 'earthquake' ? false : false }),
+  setEarthquakePinMode: (earthquakePinMode) => set({ earthquakePinMode }),
+  toggleEarthquakePinMode: () => set((s) => ({ earthquakePinMode: !s.earthquakePinMode })),
+  setOptimizerResult: (optimizerResult) => set({ optimizerResult }),
   setSelectedStepIndex: (selectedStepIndex) => set({ selectedStepIndex }),
 
   toggleCascadeArcs: () => set((s) => ({ showCascadeArcs: !s.showCascadeArcs })),
@@ -43,6 +61,8 @@ export const useCrisisStore = create<CrisisState>((set) => ({
 
 registerCityResetCallback(() => {
   useCrisisStore.setState({
+    earthquakePinMode: false,
+    optimizerResult: null,
     selectedStepIndex: null,
     compareModalOpen: false,
     isMutating: false,

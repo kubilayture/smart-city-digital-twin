@@ -10,6 +10,7 @@ import { useSaveScenarioAction } from '../../hooks/useSaveScenarioAction';
 import { useSafeFlyTo } from '../../hooks/useSafeFlyTo';
 import { EntityDataTable } from '../../components/analytics/EntityDataTable';
 import { DamCylinder3D } from './DamCylinder3D';
+import { WaterDroughtPanel } from './WaterDroughtPanel';
 import { WaterImpactReport } from './WaterImpactReport';
 import { WaterDamsChart, WaterValveListCard } from './WaterValveAndDamsSection';
 import { useWaterStore } from './useWaterStore';
@@ -41,6 +42,7 @@ export function WaterAnalyticsPanel() {
   const { valveMutation, resetMutation } = useWaterSimMutations();
 
   const { districtFilter, handleDistrictFilterChange } = useDistrictFilterSync('all');
+  const [waterSubTab, setWaterSubTab] = useState<'network' | 'drought'>('network');
   const [onlyAffectedPipes, setOnlyAffectedPipes] = useState(false);
   const safeFlyTo = useSafeFlyTo();
 
@@ -202,7 +204,37 @@ export function WaterAnalyticsPanel() {
 
   return (
     <div className="space-y-3">
-      <DamCylinder3D damsData={damsData} />
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/75 p-1">
+        {(
+          [
+            { id: 'network', label: 'Şebeke & Vana' },
+            { id: 'drought', label: 'Kuraklık & Sıfır Günü' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setWaterSubTab(t.id)}
+            className={cn(
+              'whitespace-nowrap rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition cursor-pointer',
+              waterSubTab === t.id
+                ? 'border border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
+                : 'border border-transparent text-slate-400 hover:text-slate-100',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {waterSubTab === 'drought' ? (
+        <>
+          <DamCylinder3D damsData={damsData} />
+          <WaterDroughtPanel />
+        </>
+      ) : (
+        <>
+          <DamCylinder3D damsData={damsData} />
 
       {hydrology && (
         <div className="hud-card rounded-xl p-3">
@@ -328,6 +360,8 @@ export function WaterAnalyticsPanel() {
           onRowClick={handleFlyToEdge}
         />
       </div>
+        </>
+      )}
     </div>
   );
 }

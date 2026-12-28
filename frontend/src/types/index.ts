@@ -192,6 +192,8 @@ export interface AlertItem {
   message: string;
   domain: string;
   severity: AlertSeverity;
+  source?: 'real_feed' | 'simulation' | string;
+  event_coords?: [number, number] | null;
   district?: string;
   affected_summary?: Record<string, unknown>;
   created_at: string;

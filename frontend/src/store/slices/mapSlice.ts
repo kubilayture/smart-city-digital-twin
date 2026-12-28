@@ -4,10 +4,13 @@ import { CAMERA_PRESETS } from '../../map/cameraPresets';
 import { getActiveCityManifest } from './citySlice';
 import type { CommandState } from '../useCommandStore';
 
+export type MapThemeMode = 'night' | 'sunset' | 'day';
+
 export interface MapSlice {
   cameraTarget: CameraTarget;
   cameraNonce: number;
 
+  mapThemeMode: MapThemeMode;
   show3DBuildings: boolean;
   show3DColumns: boolean;
   is3DPitch: boolean;
@@ -21,6 +24,8 @@ export interface MapSlice {
 
   flyToPreset: (presetId: string) => void;
   flyToTarget: (target: CameraTarget) => void;
+  setMapThemeMode: (mode: MapThemeMode) => void;
+  cycleMapThemeMode: () => void;
   toggle3DBuildings: () => void;
   toggle3DColumns: () => void;
   toggle3DPitch: () => void;
@@ -35,6 +40,7 @@ export const createMapSlice: StateCreator<CommandState, [], [], MapSlice> = (set
   cameraTarget: { ...CAMERA_PRESETS.istanbul, presetId: 'istanbul' },
   cameraNonce: 0,
 
+  mapThemeMode: 'night',
   show3DBuildings: true,
   show3DColumns: true,
   is3DPitch: true,
@@ -105,6 +111,16 @@ export const createMapSlice: StateCreator<CommandState, [], [], MapSlice> = (set
       };
     }),
 
+  setMapThemeMode: (mapThemeMode) => set({ mapThemeMode }),
+  cycleMapThemeMode: () =>
+    set((s) => ({
+      mapThemeMode:
+        s.mapThemeMode === 'night'
+          ? 'sunset'
+          : s.mapThemeMode === 'sunset'
+            ? 'day'
+            : 'night',
+    })),
   toggle3DBuildings: () => set((s) => ({ show3DBuildings: !s.show3DBuildings })),
   toggle3DColumns: () => set((s) => ({ show3DColumns: !s.show3DColumns })),
   toggleMartinMvt: () => set((s) => ({ showMartinMvt: !s.showMartinMvt })),

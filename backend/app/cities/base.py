@@ -218,6 +218,7 @@ class CityPack:
     cascade_presets: list[dict[str, Any]] = field(default_factory=list)
     landmarks: tuple[dict[str, Any], ...] = ()
     demo_presets: dict[str, Any] = field(default_factory=dict)
+    hazard_profile: dict[str, Any] = field(default_factory=dict)
     weather_coords: tuple[float, float] = (41.015, 28.979)  # (lat, lng)
     seismic_bbox: dict[str, float] = field(default_factory=dict)
     seed_fn: Callable[[AsyncSession], Awaitable[None]] | None = None

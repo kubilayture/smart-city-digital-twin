@@ -15,8 +15,10 @@ from app.api.v1.system import router as system_router
 from app.api.v1.telemetry import router as telemetry_router
 from app.modules.cascade.router import router as cascade_router
 from app.modules.copilot.router import router as copilot_router
+from app.modules.earthquake.router import router as earthquake_router
 from app.modules.education.router import router as education_router
 from app.modules.energy.router import router as energy_router
+from app.modules.flood.router import router as flood_router
 from app.modules.health.router import router as health_router
 from app.modules.traffic.router import router as traffic_router
 from app.modules.water.router import router as water_router
@@ -38,4 +40,6 @@ api_v1_router.include_router(energy_router, prefix="/energy")
 api_v1_router.include_router(health_router, prefix="/health")
 api_v1_router.include_router(education_router, prefix="/education")
 api_v1_router.include_router(cascade_router, prefix="/cascade")
+api_v1_router.include_router(earthquake_router, prefix="/earthquake")
+api_v1_router.include_router(flood_router, prefix="/flood")
 api_v1_router.include_router(copilot_router, prefix="/copilot")

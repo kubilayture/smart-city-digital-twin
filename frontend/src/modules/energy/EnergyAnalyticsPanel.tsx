@@ -9,6 +9,7 @@ import { useSafeFlyTo } from '../../hooks/useSafeFlyTo';
 import { DemandPresetSliderCard } from '../../components/analytics/DemandPresetSliderCard';
 import { EntityDataTable } from '../../components/analytics/EntityDataTable';
 import { EnergyCore3D } from './EnergyCore3D';
+import { EnergyClimatePanel } from './EnergyClimatePanel';
 import { EnergyImpactReport } from './EnergyImpactReport';
 import { EnergySubstationListCard } from './EnergySubstationListCard';
 import { EnergyChartsSection } from './EnergyChartsSection';
@@ -32,6 +33,8 @@ const DEFAULT_LOAD_PRESETS: { value: number; label: string }[] = [
 
 export function EnergyAnalyticsPanel() {
   const activeCity = useCommandStore(getActiveCityManifest);
+  const activeSubTab = useEnergyStore((s) => s.activeSubTab);
+  const setActiveSubTab = useEnergyStore((s) => s.setActiveSubTab);
   const selectedNodeId = useEnergyStore((s) => s.selectedNodeId);
   const selectNode = useEnergyStore((s) => s.selectNode);
   const isMutating = useEnergyStore((s) => s.isMutating);
@@ -180,11 +183,38 @@ export function EnergyAnalyticsPanel() {
 
   return (
     <div className="space-y-3">
-      <EnergyCore3D
-        summary={summary}
-        loadMultiplier={loadMultiplier}
-        autoLoadTransfer={autoLoadTransfer}
-      />
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/75 p-1">
+        {(
+          [
+            { id: 'grid', label: 'Şebeke & Trafo' },
+            { id: 'climate', label: 'Isı Adası & GES/Yeşil' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveSubTab(t.id)}
+            className={cn(
+              'whitespace-nowrap rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition cursor-pointer',
+              activeSubTab === t.id
+                ? 'border border-purple-400/50 bg-purple-500/20 text-purple-100'
+                : 'border border-transparent text-slate-400 hover:text-slate-100',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {activeSubTab === 'climate' ? (
+        <EnergyClimatePanel />
+      ) : (
+        <>
+          <EnergyCore3D
+            summary={summary}
+            loadMultiplier={loadMultiplier}
+            autoLoadTransfer={autoLoadTransfer}
+          />
 
       <EnergyImpactReport
         summary={summary}
@@ -378,6 +408,8 @@ export function EnergyAnalyticsPanel() {
           />
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

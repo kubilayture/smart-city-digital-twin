@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchLiveAirQuality, fetchLiveSeismic, fetchLiveWeather } from '../../lib/api';
-import { formatCompact, formatNumber } from '../../lib/utils';
+import { cn, formatCompact, formatNumber } from '../../lib/utils';
 import { useCommandStore } from '../../store/useCommandStore';
 import { getActiveCityManifest } from '../../store/slices/citySlice';
 import { useSaveScenarioAction } from '../../hooks/useSaveScenarioAction';
@@ -10,7 +10,10 @@ import { CrisisCore3D } from './CrisisCore3D';
 import { CrisisSummaryCard } from './CrisisSummaryCard';
 import { CrisisPresetsAndFeeds } from './CrisisPresetsAndFeeds';
 import { CrisisRadarAndTimeline } from './CrisisRadarAndTimeline';
-import { useCrisisStore } from './useCrisisStore';
+import { EarthquakeSimPanel } from './EarthquakeSimPanel';
+import { FloodSimPanel } from './FloodSimPanel';
+import { CrisisOptimizerPanel } from './CrisisOptimizerPanel';
+import { useCrisisStore, type CrisisSubTab } from './useCrisisStore';
 import {
   useCascadePresetsQuery,
   useCascadeSimMutations,
@@ -25,10 +28,19 @@ import {
 } from './utils';
 import type { CascadePreset, CascadeTimelineStep } from './types';
 
+const CRISIS_TABS: { id: CrisisSubTab; label: string }[] = [
+  { id: 'cascade', label: 'Tatbikat' },
+  { id: 'earthquake', label: 'Deprem' },
+  { id: 'flood', label: 'Sel' },
+  { id: 'optimizer', label: 'Yatırım ROI' },
+];
+
 export function CrisisAnalyticsPanel() {
   const activeCity = useCommandStore(getActiveCityManifest);
   const setActiveModule = useCommandStore((s) => s.setActiveModule);
 
+  const activeSubTab = useCrisisStore((s) => s.activeSubTab);
+  const setActiveSubTab = useCrisisStore((s) => s.setActiveSubTab);
   const selectedStepIndex = useCrisisStore((s) => s.selectedStepIndex);
   const setSelectedStepIndex = useCrisisStore((s) => s.setSelectedStepIndex);
   const showCascadeArcs = useCrisisStore((s) => s.showCascadeArcs);
@@ -77,10 +89,7 @@ export function CrisisAnalyticsPanel() {
     (status?.cascade_links?.length ?? 0) > 0;
 
   const { saveScenario, isSaving, savedToast } = useSaveScenarioAction('crisis', () => {
-    const stamp = new Date().toLocaleTimeString('tr-TR', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const stamp = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
     const baseTitle = activePreset?.short_title || activePreset?.name || 'Çapraz Kriz Durumu';
     return {
       name: `${baseTitle} (${stamp})`,
@@ -118,50 +127,79 @@ export function CrisisAnalyticsPanel() {
 
   return (
     <div className="space-y-3">
-      <CrisisCore3D status={status} />
+      {/* Sub-module tab bar (Tatbikat | Deprem | Sel | Yatırım ROI) */}
+      <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800/90 bg-slate-950/75 p-1">
+        {CRISIS_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveSubTab(t.id)}
+            className={cn(
+              'whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[10px] font-semibold transition cursor-pointer',
+              activeSubTab === t.id
+                ? 'border border-rose-400/50 bg-rose-500/22 text-rose-100 shadow-[0_0_10px_rgba(244,63,94,0.2)]'
+                : 'border border-transparent text-slate-400 hover:text-slate-100',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-      <CrisisSummaryCard
-        status={status}
-        overallRisk={overallRisk}
-        hasActiveCrisis={hasActiveCrisis}
-        showCascadeArcs={showCascadeArcs}
-        showHotspots={showHotspots}
-        isMutating={isMutating}
-        isSaving={isSaving}
-        savedToast={savedToast}
-        onToggleCascadeArcs={toggleCascadeArcs}
-        onToggleHotspots={toggleHotspots}
-        onResetAll={() => resetMutation.mutate()}
-        onSaveScenario={saveScenario}
-        onOpenCompareModal={openCompareModal}
-      />
+      {activeSubTab === 'earthquake' ? (
+        <EarthquakeSimPanel />
+      ) : activeSubTab === 'flood' ? (
+        <FloodSimPanel />
+      ) : activeSubTab === 'optimizer' ? (
+        <CrisisOptimizerPanel />
+      ) : (
+        <>
+          <CrisisCore3D status={status} />
 
-      <CrisisPresetsAndFeeds
-        cityName={activeCity.name}
-        presets={presets}
-        activePresetId={activePreset?.id ?? null}
-        isMutating={isMutating}
-        liveWeather={liveWeather}
-        liveSeismic={liveSeismic}
-        liveAqi={liveAqi}
-        onRunPreset={handleRunPreset}
-        onApplyEnergyMultiplier={(mult) =>
-          energyLoadMutation.mutate({ load_multiplier: mult, district: 'all' })
-        }
-        onFlyToSeismicEvent={(lng, lat) =>
-          safeFlyTo(lng, lat, { zoom: 11.2, pitch: 46, bearing: 0, duration: 1250 })
-        }
-      />
+          <CrisisSummaryCard
+            status={status}
+            overallRisk={overallRisk}
+            hasActiveCrisis={hasActiveCrisis}
+            showCascadeArcs={showCascadeArcs}
+            showHotspots={showHotspots}
+            isMutating={isMutating}
+            isSaving={isSaving}
+            savedToast={savedToast}
+            onToggleCascadeArcs={toggleCascadeArcs}
+            onToggleHotspots={toggleHotspots}
+            onResetAll={() => resetMutation.mutate()}
+            onSaveScenario={saveScenario}
+            onOpenCompareModal={openCompareModal}
+          />
 
-      <CrisisRadarAndTimeline
-        overallRisk={overallRisk}
-        activePresetShortTitle={activePreset?.short_title}
-        domainImpacts={domainImpacts}
-        timeline={timeline}
-        selectedStepIndex={selectedStepIndex}
-        onSelectTimelineStep={handleSelectTimelineStep}
-        onJumpToModule={setActiveModule}
-      />
+          <CrisisPresetsAndFeeds
+            cityName={activeCity.name}
+            presets={presets}
+            activePresetId={activePreset?.id ?? null}
+            isMutating={isMutating}
+            liveWeather={liveWeather}
+            liveSeismic={liveSeismic}
+            liveAqi={liveAqi}
+            onRunPreset={handleRunPreset}
+            onApplyEnergyMultiplier={(mult) =>
+              energyLoadMutation.mutate({ load_multiplier: mult, district: 'all' })
+            }
+            onFlyToSeismicEvent={(lng, lat) =>
+              safeFlyTo(lng, lat, { zoom: 11.2, pitch: 46, bearing: 0, duration: 1250 })
+            }
+          />
+
+          <CrisisRadarAndTimeline
+            overallRisk={overallRisk}
+            activePresetShortTitle={activePreset?.short_title}
+            domainImpacts={domainImpacts}
+            timeline={timeline}
+            selectedStepIndex={selectedStepIndex}
+            onSelectTimelineStep={handleSelectTimelineStep}
+            onJumpToModule={setActiveModule}
+          />
+        </>
+      )}
     </div>
   );
 }

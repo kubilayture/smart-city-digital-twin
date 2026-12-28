@@ -24,6 +24,7 @@ from app.cities.ankara.data.catalog import (
     ANKARA_WATER_NODES,
     CITY_SLUG,
 )
+from app.cities.ankara.data.hazards import ANKARA_HAZARD_PROFILE
 
 __all__ = [
     "ANKARA_BOUNDARY_COORDS",
@@ -35,6 +36,7 @@ __all__ = [
     "ANKARA_ENERGY_EDGES",
     "ANKARA_ENERGY_NODES",
     "ANKARA_GENERATION_MIX",
+    "ANKARA_HAZARD_PROFILE",
     "ANKARA_HEALTH_FACILITIES",
     "ANKARA_INITIAL_ALERTS",
     "ANKARA_KPI_PROFILE",

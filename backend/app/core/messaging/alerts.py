@@ -19,15 +19,18 @@ def serialize_alert(alert: Alert) -> dict[str, Any]:
     ALWAYS includes `"city"` (`alert.city_slug`) and `"affected_summary"` so
     frontend alert streams and multi-city filters receive an identical schema.
     """
+    summary = dict(alert.affected_summary or {})
     return {
         "id": str(alert.id),
         "city": alert.city_slug,
         "severity": alert.severity,
         "domain": alert.domain,
+        "source": str(summary.get("source") or "simulation"),
+        "event_coords": summary.get("coords"),
         "title": alert.title,
         "message": alert.message,
         "district": alert.district,
-        "affected_summary": dict(alert.affected_summary or {}),
+        "affected_summary": summary,
         "acknowledged": bool(alert.acknowledged),
         "created_at": alert.created_at.isoformat() if alert.created_at else None,
     }
@@ -61,10 +64,18 @@ class AlertService:
         message: str,
         district: str = "",
         affected_summary: dict[str, Any] | None = None,
+        source: str = "simulation",
+        coords: list[float] | None = None,
         commit: bool = True,
         event_type: str = "alert",
     ) -> dict[str, Any]:
         """Insert an `Alert`, commit or flush transaction, serialize, and publish WS event."""
+        summary = dict(affected_summary or {})
+        if source != "simulation":
+            summary.setdefault("source", source)
+        if coords and len(coords) >= 2:
+            summary.setdefault("coords", [float(coords[0]), float(coords[1])])
+
         alert = Alert(
             city_slug=city_slug,
             severity=severity,
@@ -72,7 +83,7 @@ class AlertService:
             title=title,
             message=message,
             district=district,
-            affected_summary=dict(affected_summary or {}),
+            affected_summary=summary,
         )
         db.add(alert)
         if commit:

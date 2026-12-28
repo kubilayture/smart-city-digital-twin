@@ -97,8 +97,10 @@ Frontend (`frontend/src/`) büyük monolitik bileşenlerden arındırılarak yü
 
 - **Deklaratif Modül Kaydı (`modules/registry.ts`):** `MODULE_REGISTRY`, her domain modülünün `AnalyticsPanel`, `MapBridge`, `ControlPopover` ve `BottomBar` bileşenlerini `React.lazy` ile dinamik yükler; ana paket (`index.js`) **~83 kB gzip** seviyesindedir.
 - **Parçalı Durum Yönetimi (`store/slices/`):** `useCommandStore`, `citySlice`, `mapSlice`, `hudSlice` ve `telemetrySlice` dilimlerinden oluşur. `registerCityResetCallback` mekanizması ile şehir değişiminde 6 modül store'unun tüm seçili öğeleri, popover ve pin modları otomatik temizlenir.
-- **Harita Motoru & MSAA Sınır Rendering (`map/`):**
-  - `IstanbulMap.tsx` ince orkestratördür (~142 satır); mantık `map/hooks/{useMapLibreInstance, useNativeBoundaryLayers, useBaseDeckLayers, useDeckAnimationLoop}.ts` kancalarına ayrılmıştır.
+- **Harita Motoru, Prosedürel 3B Cepheler & İkonik Yapılar (`map/`):**
+  - `IstanbulMap.tsx` ince orkestratördür (~150 satır); mantık `map/hooks/{useMapLibreInstance, useNativeBoundaryLayers, useBaseDeckLayers, useDeckAnimationLoop}.ts` kancalarına ayrılmıştır.
+  - **Prosedürel Bina Cepheleri & Dinamik Atmosfer (`map/proceduralFacades.ts`):** Offscreen `<canvas>` ile üretilen 3 katmanlı yüksek çözünürlüklü mimari cephe dokusu (`buildings-3d-low/mid/high` `fill-extrusion-pattern`) ve 1 tıkla **`Gece Işığı` / `Gün Batımı` / `Gündüz`** dinamik ışık/su/zemin paleti (60 FPS, sıfır dış API maliyeti).
+  - **İkonik 3B Mimari Yapılar (`map/iconicLandmarks3D.ts`):** MapLibre WebGL derinlik tamponunu paylaşan `Three.js CustomLayerInterface` (`renderingMode: '3d'`) ile İstanbul (Galata Kulesi, Boğaz Köprüleri, Çamlıca Kulesi, Kız Kulesi, Tarihi Yarımada kubbe silüeti) ve Ankara (Anıtkabir, Atakule) için çok parçalı 3B yapılar.
   - İlçe ve mahalle sınır poligonları (`twin-districts-*`, `twin-neighborhoods-*`) doğrudan **MapLibre native MSAA fill/line katmanlarıyla** çizilir; böylece sürükleme (pan) sırasında kırılma ve titreme sıfırlanır.
   - **Oyun Tarzı Zoom LOD (`LOD 0 Makro`, `LOD 1 Bölge`, `LOD 2 Sokak`)** ve `bbox` uzamsal kırpma (culling), `WeakMap` sıfır-tahsisli (zero-alloc) Deck.gl tamponları ve GPU uniform animasyon döngüsü ile 59–60 FPS korunur.
   - Ortak Deck.gl fabrikaları (`map/deckPrimitives.ts`) ve şehir-bağımsız 3B silüet motoru (`map/istanbulSkyline3D.ts`) tüm katmanlarda tekrar kullanım sağlar.
@@ -115,7 +117,11 @@ Frontend (`frontend/src/`) büyük monolitik bileşenlerden arındırılarak yü
 | **Enerji (`energy`)** | 154 kV → 34.5 kV besleme ağacı + 34.5 kV yedek ring kablo termal kapasite ve $\cos\varphi = 0.92$ yük aktarım optimizasyonu | Kesilen MW, yedek aktarım arkları, jeneratörle çalışan hastaneler |
 | **Sağlık (`health`)** | Trafik-bağımlı 112 ambulans hız modeli + 5/10/15 dk izokron poligonları (1.2 dk çıkış süresi dahil) + %96 taşma otomatik hasta sevki | 3B erişim halkaları, kapsanan nüfus, en yakın 6 hastane ETA ve sevk arkları |
 | **Eğitim (`education`)** | 800 m / 1.1 km yürüme + 2.2x servis erişim halkaları + yeni tesis yerleştirmede 2.6 km içindeki yoğun okullara öğrenci aktarımı | Derslik başı öğrenci düşüşü, sabah/akşam servis trafik zonları |
-| **Çapraz Kriz (`cascade`)** | 5 motoru tek orkestratörde koordine eden çok-alanlı kaskad motoru + mahalle bazlı nüfus tekilleştirme (`max`) | 0–100 birleşik risk skoru, 5 eksenli radar, 3B zincir arkları ve zaman çizelgesi |
+| **Çapraz Kriz (`cascade`)** | 5 motoru tek orkestratörde koordine eden çok-alanlı kaskad motoru + mahalle bazlı nüfus tekilleştirme (`max`) + **Bütçe ROI Yatırım Optimizatörü** | 0–100 birleşik risk skoru, 5 eksenli radar, 3B zincir arkları, zaman çizelgesi ve bütçe tavanına göre Öncesi/Sonrası ROI yatırım paketi |
+| **Deprem & Enkaz (`earthquake`)** | GMPE yer ivmesi azalımı (PGA) + ilçe `Vs30` zemin büyütmesi + MMI şiddet + log-normal hasar kırılganlığı + en yakın **AFAD Toplanma Alanı** tahsisi | 3B sismik dalga, MMI haritası, ağır hasarlı bina tahmini, toplanma alanı doluluk/açık raporu ve 4-motor otomatik kuplajı |
+| **Kentsel Sel (`flood`)** | **USDA SCS-CN** yüzey akışı + geçirimsiz yüzey oranı + dere yatağı / alt geçit drenaj kapasitesi + canlı Open-Meteo yağış aktarımı | 3B su derinlik sütunları (`m`), kapanan alt geçitler (`Traffic` kuplajı) ve su basan trafo riski (`Energy` kuplajı) |
+| **Kuraklık / Raylı Çökme / UHI-GES** | 30–365g günlük su kütle dengesi + 4 politika şalteri; raylı/BRT yolcu kapasitesi × modal kayma → BPR; UHI yüzey sıcaklığı + Park/Soğuk Çatı/Çatı GES | Baraj Sıfır Günü & kazanılan gün sayısı, gereken ek ring otobüsü, `-MW` pik yük rahatlaması ve yıllık `CO₂`/TL tasarrufu |
+| **Gerçek Olay Alarm İzleyici (`worker/alert_watcher.py`)** | EMSC deprem (`M>=3.0/4.0`), Open-Meteo EAQI (`>=60/80`), sıcak/don/fırtına/yağış ve 14g hidroloji eşik kontrolü + Redis dedup | `[GERÇEK VERİ]` vs `[SİMÜLASYON]` kaynak rozetli, haritada tek tıkla odaklanabilen otomatik operasyon alarmları |
 
 ---
 
@@ -124,7 +130,7 @@ Frontend (`frontend/src/`) büyük monolitik bileşenlerden arındırılarak yü
 Mimari bozulmayı önlemek için `backend/tests/unit/test_architecture_gates.py` ve `pyproject.toml` (Ruff) otomatik kontrol kapıları uygular:
 - `app/modules/` içinde sabit il ismi veya sabit koordinat sızıntısı yasaktır.
 - Router dosyaları ince delegasyon sınırında tutulur; iş mantığı `service.py` ve `engine/` içinde yer alır.
-- Toplam **87 otomatik backend testi** (68 unit & mimari kapı testi, 9 API sözleşme/izolasyon testi, 10 simülasyon karakterizasyon testi) ve frontend `tsc -b && vite build` doğrulaması sürekli çalışır.
+- Toplam **100 otomatik backend testi** (81 unit & mimari kapı testi, 9 API sözleşme/izolasyon testi, 10 simülasyon karakterizasyon testi) ve frontend `tsc -b && vite build` doğrulaması sürekli çalışır.
 
 ---
 

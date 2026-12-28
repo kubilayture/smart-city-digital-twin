@@ -20,6 +20,7 @@ from app.cities.istanbul.data.districts_catalog import (
     ISTANBUL_KPI_PROFILE,
 )
 from app.cities.istanbul.data.energy_pilots import ISTANBUL_GENERATION_MIX
+from app.cities.istanbul.data.hazards import ISTANBUL_HAZARD_PROFILE
 from app.cities.istanbul.data.traffic_pilots import ISTANBUL_TRANSIT_LINES
 from app.cities.istanbul.data.water_pilots import ISTANBUL_DAMS
 from app.cities.istanbul.geography import ISTANBUL_GEOGRAPHY_POLICY
@@ -122,6 +123,7 @@ CITY_PACK = CityPack(
     cascade_presets=ISTANBUL_CASCADE_PRESETS,
     landmarks=ISTANBUL_LANDMARKS,
     demo_presets=ISTANBUL_DEMO_PRESETS,
+    hazard_profile=ISTANBUL_HAZARD_PROFILE,
     weather_coords=(41.015, 28.979),
     seismic_bbox={"minlat": 40.2, "maxlat": 41.6, "minlon": 27.4, "maxlon": 30.6},
     seed_fn=_seed_istanbul,

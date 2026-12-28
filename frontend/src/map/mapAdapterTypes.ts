@@ -9,6 +9,7 @@ export interface ModuleLayerState {
   loopLength: number;
   speedRate: number;
   isCrosshairActive: boolean;
+  onMapClick?: (lng: number, lat: number) => void;
   banner?: ReactNode;
   version: number;
 }

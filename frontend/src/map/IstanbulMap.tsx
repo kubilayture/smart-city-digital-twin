@@ -57,12 +57,22 @@ export function IstanbulMap({ districts, pilotNeighborhoods, seismic }: Istanbul
     [mapRef, isCrosshairActive],
   );
 
-  // Sync crosshair cursor whenever pin / placement mode toggles
+  // Sync crosshair cursor & forward map clicks whenever pin / placement mode is active
   useEffect(() => {
-    const canvas = mapRef.current?.getCanvas();
-    if (!canvas) return;
-    canvas.style.cursor = isCrosshairActive ? 'crosshair' : '';
-  }, [mapRef, isCrosshairActive]);
+    const map = mapRef.current;
+    const canvas = map?.getCanvas();
+    if (canvas) {
+      canvas.style.cursor = isCrosshairActive ? 'crosshair' : '';
+    }
+    if (!map || !isCrosshairActive || !moduleState.onMapClick) return;
+    const handler = (ev: maplibregl.MapMouseEvent) => {
+      moduleState.onMapClick?.(ev.lngLat.lng, ev.lngLat.lat);
+    };
+    map.on('click', handler);
+    return () => {
+      map.off('click', handler);
+    };
+  }, [mapRef, isCrosshairActive, moduleState]);
 
   // Reset module layer state immediately when returning to overview
   useEffect(() => {

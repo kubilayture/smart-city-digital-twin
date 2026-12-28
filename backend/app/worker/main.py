@@ -27,6 +27,7 @@ from app.core.database import AsyncSessionLocal, init_db
 from app.core.models import TelemetryTS
 from app.core.redis_ws import KEY_LIVE_SNAPSHOT, close_redis, get_redis, publish_event
 from app.ingestion.ibb_client import fetch_ibb_ckan_status
+from app.worker.alert_watcher import check_city_real_feed_alerts
 from app.worker.simulator import CityTelemetryState
 
 logging.basicConfig(
@@ -66,6 +67,17 @@ async def _safe_ibb_sync() -> None:
         )
     except Exception as exc:
         logger.debug("Background İBB sync failed: %s", exc)
+
+
+async def _safe_real_alert_watch(states: list[CityTelemetryState]) -> None:
+    for st in states:
+        try:
+            await check_city_real_feed_alerts(
+                st.city_slug,
+                dam_fill_pct=st.dam_fill_pct,
+            )
+        except Exception as exc:
+            logger.debug("Real-feed alert watch error for city=%s: %s", st.city_slug, exc)
 
 
 async def run_worker() -> None:
@@ -124,6 +136,9 @@ async def run_worker() -> None:
 
             if tick == 1 or tick % 12 == 0:
                 asyncio.create_task(_safe_ibb_sync())
+
+            if tick == 1 or tick % 36 == 0:
+                asyncio.create_task(_safe_real_alert_watch(states))
 
         except Exception as exc:
             logger.warning("Telemetry worker tick #%d error: %s", tick, exc)
