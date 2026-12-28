@@ -1,4 +1,5 @@
 import type { ComponentType, LazyExoticComponent } from 'react';
+import type { ModuleMapBridgeProps } from '../map/mapAdapterTypes';
 import type { ModuleId } from '../types';
 
 export interface DomainModuleDescriptor {
@@ -6,4 +7,5 @@ export interface DomainModuleDescriptor {
   AnalyticsPanel: LazyExoticComponent<ComponentType>;
   ControlPopover?: LazyExoticComponent<ComponentType>;
   BottomBarActions: LazyExoticComponent<ComponentType>;
+  MapBridge: LazyExoticComponent<ComponentType<ModuleMapBridgeProps>>;
 }

@@ -17,6 +17,9 @@ export const MODULE_REGISTRY: Record<
     BottomBarActions: lazy(() =>
       import('./water/WaterBottomBar').then((m) => ({ default: m.WaterBottomBar })),
     ),
+    MapBridge: lazy(() =>
+      import('./water/WaterMapBridge').then((m) => ({ default: m.WaterMapBridge })),
+    ),
   },
   traffic: {
     id: 'traffic',
@@ -30,6 +33,9 @@ export const MODULE_REGISTRY: Record<
     ),
     BottomBarActions: lazy(() =>
       import('./traffic/TrafficBottomBar').then((m) => ({ default: m.TrafficBottomBar })),
+    ),
+    MapBridge: lazy(() =>
+      import('./traffic/TrafficMapBridge').then((m) => ({ default: m.TrafficMapBridge })),
     ),
   },
   energy: {
@@ -45,6 +51,9 @@ export const MODULE_REGISTRY: Record<
     BottomBarActions: lazy(() =>
       import('./energy/EnergyBottomBar').then((m) => ({ default: m.EnergyBottomBar })),
     ),
+    MapBridge: lazy(() =>
+      import('./energy/EnergyMapBridge').then((m) => ({ default: m.EnergyMapBridge })),
+    ),
   },
   health: {
     id: 'health',
@@ -58,6 +67,9 @@ export const MODULE_REGISTRY: Record<
     ),
     BottomBarActions: lazy(() =>
       import('./health/HealthBottomBar').then((m) => ({ default: m.HealthBottomBar })),
+    ),
+    MapBridge: lazy(() =>
+      import('./health/HealthMapBridge').then((m) => ({ default: m.HealthMapBridge })),
     ),
   },
   education: {
@@ -73,9 +85,10 @@ export const MODULE_REGISTRY: Record<
       })),
     ),
     BottomBarActions: lazy(() =>
-      import('./education/EducationBottomBar').then((m) => ({
-        default: m.EducationBottomBar,
-      })),
+      import('./education/EducationBottomBar').then((m) => ({ default: m.EducationBottomBar })),
+    ),
+    MapBridge: lazy(() =>
+      import('./education/EducationMapBridge').then((m) => ({ default: m.EducationMapBridge })),
     ),
   },
   crisis: {
@@ -85,6 +98,9 @@ export const MODULE_REGISTRY: Record<
     ),
     BottomBarActions: lazy(() =>
       import('./crisis/CrisisBottomBar').then((m) => ({ default: m.CrisisBottomBar })),
+    ),
+    MapBridge: lazy(() =>
+      import('./crisis/CrisisMapBridge').then((m) => ({ default: m.CrisisMapBridge })),
     ),
   },
 };
