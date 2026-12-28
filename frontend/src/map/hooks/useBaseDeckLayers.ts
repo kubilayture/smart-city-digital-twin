@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import { ColumnLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { MVTLayer } from '@deck.gl/geo-layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
-import { buildMacroSkyline3DLayer } from '../istanbulSkyline3D';
 import { FLAT_GROUND_LAYER_PROPS } from '../deckPrimitives';
 import { getGeometryCentroid } from '../mapGeometry';
 import { clearMapHoverTooltipKinds, setMapHoverTooltip } from '../tooltipStore';
@@ -35,23 +34,16 @@ export function useBaseDeckLayers({
   setMapCursor,
 }: UseBaseDeckLayersParams): { baseLayers: Layer[]; nativeLayersCount: number; nativeEntitiesCount: number } {
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
-  const cities = useCommandStore((s) => s.cities);
   const activeModule = useCommandStore((s) => s.activeModule);
   const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
   const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
   const viewportZoom = useCommandStore((s) => s.viewportZoom);
-  const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
   const show3DColumns = useCommandStore((s) => s.show3DColumns);
   const showMartinMvt = useCommandStore((s) => s.showMartinMvt);
   const showSeismicLayer = useCommandStore((s) => s.showSeismicLayer);
   const timeMachineFrame = useCommandStore((s) => s.timeMachineFrame);
   const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
-
-  const activeCity = useMemo(
-    () => cities.find((c) => c.slug === activeCitySlug) ?? cities[0],
-    [cities, activeCitySlug],
-  );
 
   const pilotLabels = useMemo(() => {
     if (!pilotNeighborhoods?.features?.length) return [];
@@ -89,17 +81,6 @@ export function useBaseDeckLayers({
           : Number((1 - (viewportZoom - 11.8) / 1.1).toFixed(3));
 
     if (features.length > 0) {
-      const macroSkylineLayer = buildMacroSkyline3DLayer({
-        citySlug: activeCitySlug,
-        districts: features,
-        landmarks: activeCity?.landmarks,
-        show3DBuildings,
-        zoom: viewportZoom,
-      });
-      if (macroSkylineLayer) {
-        baseLayers.push(macroSkylineLayer);
-      }
-
       if (show3DColumns && !isNetworkOverlayMode && columnOpacity > 0.01) {
         baseLayers.push(
           new ColumnLayer<DistrictFeature>({
@@ -287,7 +268,6 @@ export function useBaseDeckLayers({
     return { baseLayers, nativeLayersCount, nativeEntitiesCount };
   }, [
     activeCitySlug,
-    activeCity?.landmarks,
     activeModule,
     districts,
     pilotNeighborhoods?.features?.length,
@@ -295,7 +275,6 @@ export function useBaseDeckLayers({
     selectedDistrictSlug,
     activePilotSlug,
     viewportZoom,
-    show3DBuildings,
     show3DColumns,
     showMartinMvt,
     showSeismicLayer,

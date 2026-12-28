@@ -103,7 +103,7 @@ Frontend (`frontend/src/`) büyük monolitik bileşenlerden arındırılarak yü
   - **Mimari 3B Bina Gölgelendirmesi & Dinamik Atmosfer (`map/proceduralFacades.ts`):** Sahte pencere dokusu yerine yükseklik kademeli, dikey ortam gölgeli mimari 3B bloklar (`buildings-3d-body`), net çatı kapağı (`buildings-3d-roofs`), yol üstü katman sırası ve 1 tıkla **`Gece Işığı` / `Gün Batımı` / `Gündüz`** dinamik ışık/su/zemin paleti (60 FPS, sıfır dış API maliyeti).
   - İlçe ve mahalle sınır poligonları (`twin-districts-*`, `twin-neighborhoods-*`) doğrudan **MapLibre native MSAA fill/line katmanlarıyla** çizilir; böylece sürükleme (pan) sırasında kırılma ve titreme sıfırlanır.
   - **Oyun Tarzı Zoom LOD (`LOD 0 Makro`, `LOD 1 Bölge`, `LOD 2 Sokak`)** ve `bbox` uzamsal kırpma (culling), `WeakMap` sıfır-tahsisli (zero-alloc) Deck.gl tamponları ve GPU uniform animasyon döngüsü ile 59–60 FPS korunur.
-  - Ortak Deck.gl fabrikaları (`map/deckPrimitives.ts`) ve şehir-bağımsız 3B silüet motoru (`map/istanbulSkyline3D.ts`) tüm katmanlarda tekrar kullanım sağlar.
+  - Ortak Deck.gl fabrikaları (`map/deckPrimitives.ts`) tüm simülasyon katmanlarında tekrar kullanım sağlar.
 - **Ortak Analitik UI Kiti & Kancalar:** `components/analytics/{EntityDataTable, ScenarioActionRow, DemandPresetSliderCard}.tsx`, `components/hud/Core3DCard.tsx` ve `hooks/{useDistrictFilterSync, useSaveScenarioAction, useSafeFlyTo}.ts` tüm analitik panellerde ortak kullanılır.
 
 ---
