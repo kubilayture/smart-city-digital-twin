@@ -171,9 +171,9 @@ async def seed_istanbul_base(session: AsyncSession) -> bool:
     )
 
     district_geoms: dict[str, Any] = {"adalar": adalar_poly}
-    for item, poly in zip(europe_items, europe_polys):
+    for item, poly in zip(europe_items, europe_polys, strict=False):
         district_geoms[item["slug"]] = poly
-    for item, poly in zip(asia_items, asia_polys):
+    for item, poly in zip(asia_items, asia_polys, strict=False):
         district_geoms[item["slug"]] = poly
 
     districts_by_slug: dict[str, District] = {}
@@ -204,7 +204,7 @@ async def seed_istanbul_base(session: AsyncSession) -> bool:
             smooth_interior=False,
             envelope_buffer=0.25,
         )
-        for n_item, n_poly in zip(n_items, n_polys):
+        for n_item, n_poly in zip(n_items, n_polys, strict=False):
             rep = n_poly.representative_point()
             session.add(
                 Neighborhood(

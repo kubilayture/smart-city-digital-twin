@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.api.v1.services.overview_service import build_overview_modules
@@ -48,7 +48,7 @@ class CityTelemetryState:
 
     def step(self, now: datetime | None = None) -> dict[str, Any]:
         """Advance telemetry one tick and return the canonical snapshot payload."""
-        ts = now or datetime.now(timezone.utc)
+        ts = now or datetime.now(UTC)
         local_hour = (ts.hour + 3) % 24
         daytime = 1.0 if 7 <= local_hour <= 22 else 0.62
 

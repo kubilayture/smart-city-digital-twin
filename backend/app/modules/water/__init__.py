@@ -1,7 +1,6 @@
-"""İSKİ Water Digital Twin & Hydraulic Simulation Module."""
+"""Water hydraulic simulation module (city-agnostic)."""
 
-from app.modules.water.engine import water_engine
-from app.modules.water.router import router as water_router
-from app.modules.water.seed import seed_water_network
+from app.modules.water.engine import WaterSimulationEngine, water_engine, water_engines
+from app.modules.water.router import router
 
-__all__ = ["water_engine", "water_router", "seed_water_network"]
+__all__ = ["WaterSimulationEngine", "water_engine", "water_engines", "router"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
@@ -51,7 +51,7 @@ async def fetch_city_weather(
             return cached
 
     lat, lng = pack.weather_coords
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     raw = await fetch_json_url(
         "https://api.open-meteo.com/v1/forecast",
         params={

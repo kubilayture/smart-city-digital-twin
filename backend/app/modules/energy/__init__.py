@@ -1,7 +1,6 @@
-"""Istanbul Power Grid, Substation Outage & Backup Load-Transfer Simulation Module."""
+"""Energy electrical grid simulation module (city-agnostic)."""
 
-from app.modules.energy.engine import energy_engine
-from app.modules.energy.router import router as energy_router
-from app.modules.energy.seed import seed_energy_network
+from app.modules.energy.engine import EnergySimulationEngine, energy_engine, energy_engines
+from app.modules.energy.router import router
 
-__all__ = ["energy_engine", "energy_router", "seed_energy_network"]
+__all__ = ["EnergySimulationEngine", "energy_engine", "energy_engines", "router"]

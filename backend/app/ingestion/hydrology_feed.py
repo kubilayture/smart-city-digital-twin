@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
@@ -29,7 +29,7 @@ async def fetch_city_hydrology(
     geo = pack.geography_policy
     basin_lat, basin_lng = geo.hydrology_coords(pack.weather_coords)
     basin_label = geo.hydrology_basin_label or f"{pack.name} Su Havzası"
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
 
     raw = await fetch_json_url(
         "https://api.open-meteo.com/v1/forecast",

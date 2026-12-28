@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
+from app.core.database import get_db
+from app.core.dependencies import get_sim_registry, resolve_city_runtime
+from app.core.simulation.runtime import SimulationRegistry
 from app.modules.copilot.schemas import CopilotCommandRequest
 from app.modules.copilot.service import copilot_service
 
@@ -31,9 +35,14 @@ async def get_copilot_suggestions(
 async def execute_copilot_command(
     payload: CopilotCommandRequest,
     city: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    registry: SimulationRegistry = Depends(get_sim_registry),
 ) -> dict[str, Any]:
     """Interpret & execute a natural-language Turkish operational command for the active city."""
+    runtime = await resolve_city_runtime(registry, db, query_city=city, body_city=payload.city)
     return await copilot_service.execute(
         prompt=payload.prompt,
-        city=city or payload.city or DEFAULT_CITY_SLUG,
+        city=runtime.city_slug,
+        runtime=runtime,
+        db=db,
     )

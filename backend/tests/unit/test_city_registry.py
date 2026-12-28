@@ -155,22 +155,21 @@ def test_istanbul_seeders_scope_queries_by_city_slug() -> None:
         assert "city_slug == CITY_SLUG" in src or "city_slug=CITY_SLUG" in src
 
 
-def test_backward_compatible_module_seed_shims_import_cleanly() -> None:
-    from app.modules.education.seed import ISTANBUL_EDUCATION_FACILITIES, seed_education_network
-    from app.modules.energy.seed import (
+def test_istanbul_data_catalogs_and_seeders_import_cleanly() -> None:
+    from app.cities.istanbul.data.education_catalog import ISTANBUL_EDUCATION_FACILITIES
+    from app.cities.istanbul.data.energy_pilots import (
         ISTANBUL_GENERATION_MIX,
         PILOT_ENERGY_EDGE_TYPES,
         PILOT_ENERGY_NODE_TYPES,
-        seed_energy_network,
     )
-    from app.modules.health.seed import ISTANBUL_HEALTH_FACILITIES, seed_health_network
-    from app.modules.traffic.seed import (
+    from app.cities.istanbul.data.health_catalog import ISTANBUL_HEALTH_FACILITIES
+    from app.cities.istanbul.data.traffic_pilots import (
         ISTANBUL_TRANSIT_LINES,
         PILOT_TRAFFIC_EDGE_TYPES,
         PILOT_TRAFFIC_NODE_TYPES,
-        seed_traffic_network,
     )
-    from app.modules.water.seed import ISTANBUL_DAMS, seed_water_network
+    from app.cities.istanbul.data.water_pilots import ISTANBUL_DAMS
+    from app.cities.istanbul.seeders import seed_istanbul_all
 
     assert len(ISTANBUL_DAMS) == 7
     assert len(ISTANBUL_TRANSIT_LINES) == 12
@@ -179,13 +178,4 @@ def test_backward_compatible_module_seed_shims_import_cleanly() -> None:
     assert len(ISTANBUL_EDUCATION_FACILITIES) == 31
     assert PILOT_TRAFFIC_NODE_TYPES and PILOT_TRAFFIC_EDGE_TYPES
     assert PILOT_ENERGY_NODE_TYPES and PILOT_ENERGY_EDGE_TYPES
-    assert all(
-        callable(fn)
-        for fn in (
-            seed_water_network,
-            seed_traffic_network,
-            seed_energy_network,
-            seed_health_network,
-            seed_education_network,
-        )
-    )
+    assert callable(seed_istanbul_all)

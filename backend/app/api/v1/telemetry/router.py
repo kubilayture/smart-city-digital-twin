@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -35,7 +35,7 @@ async def get_telemetry_history(
     out of order.
     """
     city_slug = city_registry.normalize_slug(city)
-    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    since = datetime.now(UTC) - timedelta(hours=hours)
     stmt = (
         select(
             TelemetryTS.time,
@@ -77,7 +77,7 @@ async def get_telemetry_timeline(
     interpolation for older missing hours so the scrubber always spans distinct hours.
     """
     city_slug = city_registry.normalize_slug(city)
-    now_h = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now_h = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     since = now_h - timedelta(hours=hours - 1)
 
     stmt = (

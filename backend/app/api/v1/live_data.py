@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Query
@@ -30,7 +30,7 @@ async def get_open_data_portal_status(
     if pack.open_data.portal_type == "ckan":
         return await fetch_ibb_ckan_status(force_refresh=refresh)
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     return {
         "portal": pack.open_data.portal_name,
         "base_url": pack.open_data.base_url,

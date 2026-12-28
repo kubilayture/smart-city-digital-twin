@@ -142,7 +142,7 @@ async def seed_istanbul_neighborhoods(session: AsyncSession) -> int:
             max_idx = max(range(len(pops)), key=lambda i: pops[i])
             pops[max_idx] = max(500, pops[max_idx] + diff)
 
-        for n_info, n_poly, n_pop in zip(nhs, polys, pops):
+        for n_info, n_poly, n_pop in zip(nhs, polys, pops, strict=False):
             rep = n_poly.representative_point()
             lod0 = as_multipolygon(n_poly.simplify(0.0012, preserve_topology=True)) or n_poly
             lod1 = as_multipolygon(n_poly.simplify(0.00028, preserve_topology=True)) or n_poly

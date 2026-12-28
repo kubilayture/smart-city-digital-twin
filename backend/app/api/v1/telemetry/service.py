@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from app.api.v1.services.overview_service import get_city_kpi_profile
@@ -33,7 +33,7 @@ _EDU_DIURNAL_DELTA: tuple[float, ...] = (
 
 def to_utc(dt: datetime) -> datetime:
     """Ensure a datetime instance is timezone-aware in UTC."""
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 def deduplicate_telemetry_rows(
@@ -136,7 +136,7 @@ def build_timeline_frames(
     pack = city_registry.get(normalized_slug)
     prof = get_city_kpi_profile(normalized_slug)
 
-    now_h = to_utc(now or datetime.now(timezone.utc)).replace(minute=0, second=0, microsecond=0)
+    now_h = to_utc(now or datetime.now(UTC)).replace(minute=0, second=0, microsecond=0)
     sorted_times = [now_h - timedelta(hours=hours - 1 - i) for i in range(hours)]
 
     buckets: dict[datetime, dict[tuple[str, str], float]] = {}

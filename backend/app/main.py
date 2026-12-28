@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -83,7 +83,7 @@ async def websocket_live(websocket: WebSocket) -> None:
             websocket,
             {
                 "type": "connected",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "message": "Connected to Smart City Digital Twin live stream",
             },
         )
@@ -100,20 +100,23 @@ async def websocket_live(websocket: WebSocket) -> None:
                     websocket,
                     {
                         "type": "pong",
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "timestamp": datetime.now(UTC).isoformat(),
                     },
                 )
             elif msg_type == "subscribe":
                 domains = msg.get("domains")
                 if not isinstance(domains, list):
                     domains = [domains] if isinstance(domains, str) else ["all"]
-                active = ws_manager.set_subscriptions(websocket, domains)
+                city_filter = msg.get("city")
+                city_str = str(city_filter) if isinstance(city_filter, str) else None
+                active = ws_manager.set_subscriptions(websocket, domains, city=city_str)
                 await ws_manager.send_personal(
                     websocket,
                     {
                         "type": "subscribed",
                         "domains": active,
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "city": city_str or "all",
+                        "timestamp": datetime.now(UTC).isoformat(),
                     },
                 )
     except WebSocketDisconnect:

@@ -187,7 +187,7 @@ async def seed_ankara_city(session: AsyncSession) -> None:
     d_map: dict[str, District] = {}
     poly_by_slug: dict[str, object] = {}
 
-    for d_info, poly in zip(ANKARA_DISTRICTS, polys):
+    for d_info, poly in zip(ANKARA_DISTRICTS, polys, strict=False):
         pop = d_info["population"]
         t_idx = int(min(84, max(22, 34 + (pop / 24_000) + rng.uniform(-5, 7))))
         dist = District(
@@ -216,7 +216,7 @@ async def seed_ankara_city(session: AsyncSession) -> None:
             poly_by_slug[p_slug], [(n["lng"], n["lat"]) for n in nh_list],
             smooth_interior=False, envelope_buffer=0.2,
         )
-        for n_info, n_poly in zip(nh_list, nh_polys):
+        for n_info, n_poly in zip(nh_list, nh_polys, strict=False):
             session.add(
                 Neighborhood(
                     city_slug=CITY_SLUG, district_id=d_map[p_slug].id, name=n_info["name"],

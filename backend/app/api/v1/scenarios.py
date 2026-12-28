@@ -12,9 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.schemas import ScenarioCreate, serialize_scenario
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
 from app.core.database import get_db
+from app.core.dependencies import get_sim_registry, resolve_city_runtime
 from app.core.models import Scenario
 from app.core.redis_ws import publish_event
+from app.core.simulation.runtime import SimulationRegistry
 from app.modules.cascade.engine import cascade_engines
+from app.modules.cascade.service import cascade_service
 
 router = APIRouter(prefix="/scenarios", tags=["scenarios"])
 
@@ -75,6 +78,7 @@ async def create_scenario(
 async def apply_saved_scenario(
     scenario_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    registry: SimulationRegistry = Depends(get_sim_registry),
 ) -> dict[str, Any]:
     """Replay a saved What-If scenario onto its city's live simulation engines."""
     scenario = await db.get(Scenario, scenario_id)
@@ -97,8 +101,10 @@ async def apply_saved_scenario(
     replayed = False
 
     if isinstance(preset_id, str) and preset_id in c_eng.presets_by_id():
-        c_eng.apply_preset(preset_id)
-        await c_eng.sync_state_to_redis()
+        runtime = await resolve_city_runtime(registry, db, query_city=city_slug)
+        await cascade_service.run_preset(
+            runtime, db, preset_id, emit_alert=False, action_name="scenario_apply"
+        )
         replayed = True
 
     await publish_event(

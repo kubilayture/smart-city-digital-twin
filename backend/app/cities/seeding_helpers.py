@@ -7,7 +7,7 @@ import logging
 import math
 import random
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -193,7 +193,7 @@ async def seed_baseline_telemetry_24h(
         return 0
 
     rng = random.Random(seed)
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     rows: list[TelemetryTS] = []
 
     for h in range(24, -1, -1):
@@ -238,7 +238,7 @@ async def seed_initial_alerts(
     if existing and int(existing) > 0:
         return 0
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     session.add_all(
         [
             Alert(

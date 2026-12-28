@@ -1,1 +1,1 @@
-"""Domain simulation modules for Istanbul Digital Twin."""
+"""City-agnostic domain simulation modules for Smart City Digital Twin."""

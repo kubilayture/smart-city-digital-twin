@@ -10,7 +10,8 @@ Implements max-pressure Dijkstra head propagation with:
 from __future__ import annotations
 
 import heapq
-from collections.abc import Mapping, Set as AbstractSet
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from app.modules.water.schemas import (

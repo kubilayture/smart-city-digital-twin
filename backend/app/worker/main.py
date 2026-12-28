@@ -16,7 +16,7 @@ import asyncio
 import json
 import logging
 import signal
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -38,7 +38,7 @@ logger = logging.getLogger("citytwin.worker")
 
 async def persist_snapshot(city_slug: str, snapshot: dict[str, Any]) -> None:
     """Persist current city domain metrics into TimescaleDB `telemetry_ts`."""
-    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     m = snapshot["metrics"]
     rows = [
         {"time": now, "domain": "water", "entity_id": city_slug, "metric": "dam_fill_pct", "value": m["dam_fill_pct"]},
@@ -130,7 +130,7 @@ async def run_worker() -> None:
 
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue
 
     await close_redis()

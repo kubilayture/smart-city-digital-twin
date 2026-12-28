@@ -1,7 +1,6 @@
-"""Istanbul Health Digital Twin, Traffic-Aware Ambulance Isochrone & ER Surge Diversion Module."""
+"""Health & 112 emergency simulation module (city-agnostic)."""
 
-from app.modules.health.engine import health_engine
-from app.modules.health.router import router as health_router
-from app.modules.health.seed import seed_health_network
+from app.modules.health.engine import HealthSimulationEngine, health_engine, health_engines
+from app.modules.health.router import router
 
-__all__ = ["health_engine", "health_router", "seed_health_network"]
+__all__ = ["HealthSimulationEngine", "health_engine", "health_engines", "router"]

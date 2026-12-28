@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -104,7 +104,7 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     )
     return {
         "status": overall,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "services": {
             "database": "up" if db_ok else "down",
             "postgis": postgis_version or "unavailable",
@@ -144,7 +144,7 @@ async def get_overview_kpis(
 
     modules = await resolve_live_modules(city_slug, db)
     return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "city": pack.name,
         "city_slug": city_slug,
         "active_scenario": active_scenario,

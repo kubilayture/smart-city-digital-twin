@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
@@ -41,7 +41,7 @@ async def fetch_city_air_quality(
             return cached
 
     lat, lng = pack.weather_coords
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     raw = await fetch_json_url(
         "https://air-quality-api.open-meteo.com/v1/air-quality",
         params={

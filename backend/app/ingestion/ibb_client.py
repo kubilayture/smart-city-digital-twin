@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -125,7 +125,7 @@ async def fetch_ibb_ckan_status(force_refresh: bool = False) -> dict[str, Any]:
     live_domains = sum(1 for d in domains_data.values() if d.get("source") == "live")
     total_datasets = sum(int(d.get("total_count", 0)) for d in domains_data.values())
 
-    synced_at = datetime.now(timezone.utc).isoformat()
+    synced_at = datetime.now(UTC).isoformat()
     summary: dict[str, Any] = {
         "portal": "İBB Açık Veri Portalı",
         "base_url": settings.ibb_ckan_base_url,

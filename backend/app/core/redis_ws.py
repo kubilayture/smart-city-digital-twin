@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import WebSocket
 import redis.asyncio as aioredis
+from fastapi import WebSocket
 
 from app.core.config import settings
 
@@ -50,7 +50,7 @@ async def publish_event(
     payload = {
         "type": event_type,
         "domain": domain,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "data": data,
     }
     try:
@@ -65,6 +65,7 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self._connections: dict[WebSocket, set[str] | None] = {}
+        self._city_filters: dict[WebSocket, str | None] = {}
         self._listener_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
 
@@ -74,17 +75,25 @@ class ConnectionManager:
 
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
-        # None means subscribed to all domains
+        # None means subscribed to all domains / all cities
         self._connections[websocket] = None
+        self._city_filters[websocket] = None
         logger.info("WebSocket connected (active=%d)", len(self._connections))
 
     def disconnect(self, websocket: WebSocket) -> None:
         self._connections.pop(websocket, None)
+        self._city_filters.pop(websocket, None)
         logger.info("WebSocket disconnected (active=%d)", len(self._connections))
 
     def set_subscriptions(
-        self, websocket: WebSocket, domains: list[str] | None
+        self,
+        websocket: WebSocket,
+        domains: list[str] | None,
+        city: str | None = None,
     ) -> list[str]:
+        if city is not None:
+            cleaned = city.strip().lower()
+            self._city_filters[websocket] = None if cleaned in ("", "all") else cleaned
         if not domains or "all" in domains:
             self._connections[websocket] = None
             return ["all"]
@@ -101,15 +110,24 @@ class ConnectionManager:
             return
 
         domain: str | None = None
+        msg_city: str | None = None
         try:
             parsed = json.loads(message)
             domain = parsed.get("domain")
+            data_obj = parsed.get("data")
+            if isinstance(data_obj, dict):
+                raw_city = data_obj.get("city") or data_obj.get("city_slug")
+                if isinstance(raw_city, str) and raw_city.strip():
+                    msg_city = raw_city.strip().lower()
         except Exception:
             pass
 
         stale: list[WebSocket] = []
         for ws, sub_domains in list(self._connections.items()):
             if sub_domains is not None and domain is not None and domain not in sub_domains:
+                continue
+            sub_city = self._city_filters.get(ws)
+            if sub_city is not None and msg_city is not None and msg_city != sub_city:
                 continue
             try:
                 await ws.send_text(message)

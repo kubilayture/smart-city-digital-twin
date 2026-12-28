@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -189,7 +189,7 @@ async def test_alert_service_serialization_and_broadcast() -> None:
         district="Çankaya",
         affected_summary={"shed_mw": 42.5},
         acknowledged=False,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     serialized = serialize_alert(alert)
     assert serialized["city"] == "ankara"

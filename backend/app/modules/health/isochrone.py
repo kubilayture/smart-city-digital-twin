@@ -46,7 +46,7 @@ def estimate_ambulance_trip(
 
     Strait crossing detours and bridge overheads are applied ONLY when
     `geography_policy.crosses_strait(origin_side, dest_side)` is True, preventing
-    Istanbul's Bosphorus crossing penalty from leaking into landlocked cities like Ankara.
+    strait-crossing penalties from leaking into landlocked cities.
     """
     straight_km = haversine_km((origin_lng, origin_lat), (dest_lng, dest_lat))
     crossed_strait = geography_policy.crosses_strait(origin_side, dest_side)

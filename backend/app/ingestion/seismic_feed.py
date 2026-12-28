@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.cities.registry import DEFAULT_CITY_SLUG, city_registry
@@ -96,7 +96,7 @@ async def fetch_city_seismic(
             cached["cached"] = True
             return cached
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     c_lat, c_lng = pack.weather_coords
     bbox = pack.seismic_bbox or {
         "minlat": c_lat - 2.0, "maxlat": c_lat + 2.0, "minlon": c_lng - 2.5, "maxlon": c_lng + 2.5,

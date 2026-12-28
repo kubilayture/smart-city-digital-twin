@@ -209,7 +209,7 @@ def solve_traffic_flows(
             ]
             w_sum = sum(raw_weights) or 1.0
 
-            for idx, ((path, _), rw) in enumerate(zip(alt_paths, raw_weights)):
+            for idx, ((path, _), rw) in enumerate(zip(alt_paths, raw_weights, strict=False)):
                 share = rw / w_sum
                 route_vph = displaced_vph * share
                 path_edge_ids: list[str] = []

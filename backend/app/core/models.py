@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from geoalchemy2 import Geometry
@@ -90,7 +90,7 @@ class District(Base):
         nullable=True,
     )
 
-    neighborhoods: Mapped[list["Neighborhood"]] = relationship(
+    neighborhoods: Mapped[list[Neighborhood]] = relationship(
         back_populates="district", cascade="all, delete-orphan"
     )
 
@@ -130,7 +130,7 @@ class Neighborhood(Base):
         nullable=True,
     )
 
-    district: Mapped["District"] = relationship(back_populates="neighborhoods")
+    district: Mapped[District] = relationship(back_populates="neighborhoods")
 
 
 class InfraNode(Base):
@@ -254,7 +254,7 @@ class Scenario(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         server_default=func.now(),
     )
 
@@ -282,6 +282,6 @@ class Alert(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         server_default=func.now(),
     )

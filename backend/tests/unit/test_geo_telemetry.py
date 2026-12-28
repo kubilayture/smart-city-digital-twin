@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -142,8 +142,8 @@ def test_enrich_district_metrics_fallback_and_preservation() -> None:
 
 
 def test_deduplicate_telemetry_rows_same_second_and_chronological_order() -> None:
-    t1_a = datetime(2026, 5, 1, 10, 0, 5, 120_000, tzinfo=timezone.utc)
-    t1_b = datetime(2026, 5, 1, 10, 0, 5, 850_000, tzinfo=timezone.utc)
+    t1_a = datetime(2026, 5, 1, 10, 0, 5, 120_000, tzinfo=UTC)
+    t1_b = datetime(2026, 5, 1, 10, 0, 5, 850_000, tzinfo=UTC)
     t0_tr = datetime(2026, 5, 1, 12, 59, 0, tzinfo=timezone(timedelta(hours=3)))  # 09:59:00 UTC
 
     rows = [
@@ -171,8 +171,8 @@ def test_deduplicate_telemetry_rows_same_second_and_chronological_order() -> Non
 @pytest.mark.parametrize("city_slug", ["istanbul", "ankara"])
 def test_build_timeline_frames_city_scoping_and_finite_scales(city_slug: str) -> None:
     city_registry.discover()
-    now = datetime(2026, 5, 1, 15, 30, 0, tzinfo=timezone.utc)
-    obs_bucket = datetime(2026, 5, 1, 15, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 5, 1, 15, 30, 0, tzinfo=UTC)
+    obs_bucket = datetime(2026, 5, 1, 15, 0, 0, tzinfo=UTC)
     observed = [
         SimpleNamespace(bucket=obs_bucket, domain="water", metric="dam_fill_pct", avg_val=64.4),
         SimpleNamespace(bucket=obs_bucket, domain="traffic", metric="congestion_index", avg_val=71.2),
@@ -203,7 +203,7 @@ def test_build_timeline_frames_city_scoping_and_finite_scales(city_slug: str) ->
 
 def test_build_timeline_frames_distinguishes_istanbul_and_ankara_baselines() -> None:
     city_registry.discover()
-    now = datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC)
     ist = build_timeline_frames("istanbul", 24, [], now=now)
     ank = build_timeline_frames("ankara", 24, [], now=now)
 
