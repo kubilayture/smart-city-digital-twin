@@ -95,18 +95,32 @@ export function useNativeBoundaryLayers({
         const { normalized } = getDistrictMetricValue(props, activeModule);
         const isSelected = slug === selectedDistrictSlug;
         const isPilot = Boolean(props.is_pilot);
+        const t = Math.max(0, Math.min(1, normalized));
+
+        // Perceptual choropleth ramp (replaces vertical 3D poles with clean terrain-draped shading)
+        const lowRgb: [number, number, number] = [18, 48, 78];
+        const midRgb: [number, number, number] = [r, g, b];
+        const highRgb: [number, number, number] = [
+          Math.min(255, Math.round(r * 0.72 + 125)),
+          Math.min(255, Math.round(g * 0.78 + 75)),
+          Math.min(255, Math.round(b * 0.52 + 40)),
+        ];
+        const mixRgb = (
+          a: [number, number, number],
+          c: [number, number, number],
+          k: number,
+        ): string =>
+          `rgb(${Math.round(a[0] + (c[0] - a[0]) * k)}, ${Math.round(a[1] + (c[1] - a[1]) * k)}, ${Math.round(a[2] + (c[2] - a[2]) * k)})`;
 
         let fillColor: string;
         let fillOpacity: number;
         if (isSelected) {
           fillColor = '#38bdf8';
-          fillOpacity = Number(((105 / 255) * overlayScale).toFixed(3));
-        } else if (isPilot) {
-          fillColor = `rgb(${Math.round(r * 0.55 + 24)}, ${Math.round(g * 0.75 + 48)}, ${Math.round(b * 0.85 + 35)})`;
-          fillOpacity = Number((((48 + normalized * 64) / 255) * overlayScale).toFixed(3));
+          fillOpacity = Number(((118 / 255) * overlayScale).toFixed(3));
         } else {
-          fillColor = `rgb(${Math.round(r * (0.35 + normalized * 0.65))}, ${Math.round(g * (0.35 + normalized * 0.65))}, ${Math.round(b * (0.35 + normalized * 0.65))})`;
-          fillOpacity = Number((((24 + normalized * 78) / 255) * overlayScale).toFixed(3));
+          fillColor = t < 0.55 ? mixRgb(lowRgb, midRgb, t / 0.55) : mixRgb(midRgb, highRgb, (t - 0.55) / 0.45);
+          const baseAlpha = (isPilot ? 54 : 36) + t * 76;
+          fillOpacity = Number(((baseAlpha / 255) * overlayScale).toFixed(3));
         }
 
         return {
@@ -269,6 +283,8 @@ export function useNativeBoundaryLayers({
 
     const handleDistrictClick = (ev: maplibregl.MapMouseEvent) => {
       if (interactionFlagsRef.current.isCrosshairModeActive) return;
+      // At street-level zoom, avoid accidentally jumping back out to district overview
+      if (map.getZoom() >= 13.5) return;
       try {
         const picked = overlayRef.current?.pickObject({ x: ev.point.x, y: ev.point.y, radius: 5 });
         if (picked?.object) return;

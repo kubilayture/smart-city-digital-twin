@@ -40,7 +40,7 @@ City data, boundaries, skyline landmarks, presets, topologies, and simulation st
 
 ## Key Capabilities
 
-- **60 FPS 3D Geospatial Engine with Real 3D DEM Topography, Height-Graded Architectural Blocks, Zoom LOD & Native MSAA Boundaries:** `MapLibre GL JS` + `Deck.gl` (interleaved WebGL) + free AWS Terrarium 3D DEM terrain relief & theme-synced hillshade (`3B Arazi` toggle with centralized Deck.gl elevation draping across both sea-level coastal hills and ~900–1,050m inland plateaus) + `OpenFreeMap` 3D buildings rendered as clean, height-graded shaded architectural blocks (`buildings-3d-body` + crisp solid `buildings-3d-roofs` caps) with dynamic atmosphere lighting (`Night` / `Sunset` / `Day`), **64 real ADM2 district boundary polygons** (`geoBoundaries-TUR-ADM2`), native MapLibre MSAA boundary rendering, game-style **Zoom LOD (`LOD 0 / 1 / 2`)** with `bbox` spatial culling, live **Martin PostGIS MVT** tiles, and a real-time `FPS / LOD` telemetry HUD (`Ctrl+Shift+P`).
+- **60 FPS 3D Geospatial Engine with Real 3D DEM Topography, Fused Real 3D Building Heights, Choropleth Shading, Zoom LOD & Native MSAA Boundaries:** `MapLibre GL JS` + `Deck.gl` (interleaved WebGL) + free AWS Terrarium 3D DEM terrain relief & theme-synced hillshade (`3B Arazi` toggle with native MapLibre terrain-draped impact zones and Deck.gl slope-conforming paths/trips/columns across coastal hills and ~900–1,050m inland plateaus) + citywide **TUM GlobalBuildingAtlas LoD1** fused with **Overture Maps 2026** explicit height/floor tags (`3 m – 380 m`, with oversized sloped structures pre-sliced into 32 m terrain-conforming segments) served as local **PMTiles** via **Martin** (automatic OSM fallback) with dynamic atmosphere lighting (`Night` / `Sunset` / `Day`), **64 real ADM2 district boundary polygons** (`geoBoundaries-TUR-ADM2`) with perceptual choropleth metric shading, game-style **Zoom LOD (`LOD 0 / 1 / 2`)** with `bbox` spatial culling, live **Martin PostGIS MVT** tiles, and a real-time `FPS / LOD` telemetry HUD (`Ctrl+Shift+P`).
 - **Eleven Live Municipal Simulation Modes Across Five Core Engines + Cross-Module Cascade:**
   - **Water Network + Drought "Day-Zero" Projection:** Directed hydraulic DAG pressure solver, valve throttling/closure (`0%–100%`), pipe burst physics, 3D dam cylinder, 14-day **Open-Meteo Watershed Hydrology**, plus a **30–365 Day Drought Mass-Balance Simulator** with 4 municipal conservation policy switches (NRW leak reduction, night PRV, irrigation ban, tiered tariff) computing days gained and water saved (`hm³`).
   - **Traffic & Mobility + Rail/BRT Disruption Modal Shift:** FHWA BPR volume-delay model (`alpha = 0.15`, `beta = 4.0`), roadwork/accident/closure incidents, `k = 3` shortest-path diversion routing, animated 3D vehicle particles, plus **Metro / Metrobus / Marmaray / Rail Disruption** calculating passenger spillover, modal shift vehicle injection into parallel surface arterials, and required replacement shuttle buses.
@@ -90,7 +90,11 @@ cd smart-city-digital-twin
 # 2. Create environment configuration
 cp .env.example .env
 
-# 3. Build and start all 7 containers
+# 3. (Optional) Build real satellite-measured 3D building PMTiles (GlobalBuildingAtlas LoD1, CC BY-NC 4.0)
+#    Requires: brew install duckdb tippecanoe (stores compact PMTiles locally with zero DB bloat)
+python3 scripts/build_city_buildings_tiles.py --cities istanbul ankara
+
+# 4. Build and start all 7 containers
 docker compose up -d --build
 ```
 
@@ -112,7 +116,7 @@ On first boot, all registered `City-Pack` datasets and real ADM2 PostGIS distric
 | **Frontend** | React 19, TypeScript 5, Vite 6 (Lazy Module Splitting), Tailwind CSS v4, Zustand (Sliced Store), TanStack Query |
 | **Backend & Simulation** | Python 3.12, FastAPI (SOLID Bounded-Context Routers, Services & Engines), SQLAlchemy 2 (Async), GeoAlchemy2, NetworkX, Shapely, HTTPX, Ruff, Pytest |
 | **Database & Real-Time** | PostgreSQL 16 + PostGIS + TimescaleDB (`timescaledb-ha:pg16-all`), Redis 7 (Pub/Sub & Scoped Sim State), Martin MVT Tile Server, Nginx |
-| **Open Data Sources** | OpenFreeMap, geoBoundaries TUR ADM2, Open-Meteo (Weather, Air Quality, 14-Day Hydrology), EMSC Seismic Portal, CKAN Open Data Portals |
+| **Open Data Sources** | GlobalBuildingAtlas LoD1 (TUM, CC BY-NC 4.0), Overture Maps Buildings, AWS Terrarium DEM, OpenFreeMap, geoBoundaries TUR ADM2, Open-Meteo (Weather, Air Quality, 14-Day Hydrology), EMSC Seismic Portal, CKAN Open Data Portals |
 
 ---
 

@@ -28,3 +28,8 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Local generated 3D building PMTiles (built via scripts/build_city_buildings_tiles.py)
+data/tiles/*.pmtiles
+data/tiles/*.geojsonseq
+data/tiles/*.tmp

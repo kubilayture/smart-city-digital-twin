@@ -41,13 +41,14 @@ services:
     image: ghcr.io/maplibre/martin:latest
     container_name: istanbul-twin-martin
     restart: unless-stopped
-    command: ["--config", "/config/config.yaml"]
+    command: ["--config", "/config/config.yaml", "--on-invalid", "warn"]
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-istanbul}:${POSTGRES_PASSWORD:-istanbul_secret}@db:5432/${POSTGRES_DB:-istanbul_twin}
     ports:
       - "3001:3000"
     volumes:
       - ./infra/martin/config.yaml:/config/config.yaml:ro
+      - ./data/tiles:/tiles:ro
     depends_on:
       db:
         condition: service_healthy

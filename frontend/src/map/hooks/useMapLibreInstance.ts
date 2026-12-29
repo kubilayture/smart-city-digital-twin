@@ -6,6 +6,8 @@ import { CAMERA_PRESETS } from '../cameraPresets';
 import { clearMapHoverTooltipKinds } from '../tooltipStore';
 import { getMapBoundsTuple } from '../mapGeometry';
 import { ensureProceduralBuildingLayers } from '../proceduralFacades';
+import { probeAndRegisterRealBuildingsSource } from '../realBuildingsSource';
+import { clearTerrainDrapeLayers, ensureTerrainDrapeLayers } from '../terrainDrapeManager';
 import { syncMapTerrain, TERRAIN_DEM_SOURCE_ID } from '../terrainManager';
 import { useCommandStore } from '../../store/useCommandStore';
 import {
@@ -164,17 +166,20 @@ export function useMapLibreInstance(
   const hoveredNeighborhoodIdRef = useRef<string | number | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
+  const [realBuildingsReady, setRealBuildingsReady] = useState(false);
   const [terrainRevision, setTerrainRevision] = useState(0);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const terrainNeedsSyncRef = useRef<boolean>(true);
   const show3DTerrainRef = useRef<boolean>(true);
 
   const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
+  const activeModule = useCommandStore((s) => s.activeModule);
   const cameraTarget = useCommandStore((s) => s.cameraTarget);
   const cameraNonce = useCommandStore((s) => s.cameraNonce);
   const mapThemeMode = useCommandStore((s) => s.mapThemeMode);
   const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
   const show3DTerrain = useCommandStore((s) => s.show3DTerrain);
+  const showMartinMvt = useCommandStore((s) => s.showMartinMvt);
   const setViewportLodState = useCommandStore((s) => s.setViewportLodState);
 
   show3DTerrainRef.current = show3DTerrain;
@@ -331,6 +336,7 @@ export function useMapLibreInstance(
 
     map.on('load', () => {
       addNativeBoundarySourcesAndLayers(map);
+      ensureTerrainDrapeLayers(map);
       setMapReady(true);
       commitViewportState(true);
     });
@@ -374,6 +380,7 @@ export function useMapLibreInstance(
       map.off('sourcedata', handleSourceData);
       map.off('idle', handleIdle);
       try {
+        clearTerrainDrapeLayers(map);
         map.removeControl(overlay as unknown as maplibregl.IControl);
       } catch {
         // ignore teardown errors
@@ -401,15 +408,77 @@ export function useMapLibreInstance(
     });
   }, [cameraTarget, cameraNonce]);
 
+  // Probe Martin once on mapReady to mount real-height GlobalBuildingAtlas PMTiles if built
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const controller = new AbortController();
+    probeAndRegisterRealBuildingsSource(map, controller.signal).then((available) => {
+      if (!controller.signal.aborted) {
+        setRealBuildingsReady(available);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [mapReady]);
+
   // Apply architectural 3D building shading, 3D DEM terrain/hillshade & dynamic atmosphere lighting
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     syncMapTerrain(map, mapThemeMode, show3DTerrain);
-    ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings);
+    ensureProceduralBuildingLayers(map, mapThemeMode, show3DBuildings, realBuildingsReady);
+    ensureTerrainDrapeLayers(map);
     terrainNeedsSyncRef.current = true;
     setTerrainRevision((r) => r + 1);
-  }, [show3DBuildings, show3DTerrain, mapThemeMode, mapReady]);
+  }, [show3DBuildings, show3DTerrain, mapThemeMode, mapReady, realBuildingsReady]);
+
+  // Refresh DEM elevation cache when switching simulation modules so new overlays sample freshly decoded tiles
+  useEffect(() => {
+    if (!mapReady || !show3DTerrain) return;
+    terrainNeedsSyncRef.current = true;
+    setTerrainRevision((r) => r + 1);
+  }, [activeModule, mapReady, show3DTerrain]);
+
+  // Native terrain-draped PostGIS MVT boundary overlay (never buries underground on 3D terrain)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const MVT_SOURCE_ID = 'twin-martin-mvt';
+    const MVT_LINE_ID = 'twin-martin-mvt-line';
+
+    if (map.getLayer(MVT_LINE_ID)) map.removeLayer(MVT_LINE_ID);
+    if (map.getSource(MVT_SOURCE_ID)) map.removeSource(MVT_SOURCE_ID);
+
+    if (!showMartinMvt) return;
+
+    const origin = window.location.origin;
+    map.addSource(MVT_SOURCE_ID, {
+      type: 'vector',
+      tiles: [
+        `${origin}/tiles/mvt_districts/{z}/{x}/{y}?city=${encodeURIComponent(activeCitySlug)}`,
+      ],
+      minzoom: 4,
+      maxzoom: 16,
+    });
+    const beforeLabels = map.getLayer('place-neighbourhood') ? 'place-neighbourhood' : undefined;
+    map.addLayer(
+      {
+        id: MVT_LINE_ID,
+        type: 'line',
+        source: MVT_SOURCE_ID,
+        'source-layer': 'mvt_districts',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#34d399',
+          'line-width': 1.8,
+          'line-opacity': 0.85,
+        },
+      },
+      beforeLabels,
+    );
+  }, [showMartinMvt, activeCitySlug, mapReady]);
 
   return {
     mapRef,

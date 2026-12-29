@@ -1,9 +1,14 @@
 # Martin MVT Vector Tile Server configuration
-# Exposes PostGIS tables (districts, neighborhoods, infra_nodes, infra_edges, facilities)
-# and LOD-aware MVT SQL functions (mvt_districts, mvt_neighborhoods)
+# Exposes PostGIS tables (districts, neighborhoods, infra_nodes, infra_edges, facilities),
+# LOD-aware MVT SQL functions (mvt_districts, mvt_neighborhoods), and local PMTiles
+# archives (e.g. data/tiles/city_buildings.pmtiles from GlobalBuildingAtlas LoD1).
 
 listen_addresses: '0.0.0.0:3000'
 keep_alive: 75
+
+pmtiles:
+  paths:
+    - /tiles
 
 postgres:
   connection_string: ${DATABASE_URL}

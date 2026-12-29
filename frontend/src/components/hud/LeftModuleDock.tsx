@@ -1,6 +1,5 @@
 import {
   Activity,
-  BarChart3,
   Building2,
   Car,
   Compass,
@@ -42,14 +41,12 @@ export function LeftModuleDock() {
   const cycleMapThemeMode = useCommandStore((s) => s.cycleMapThemeMode);
   const show3DBuildings = useCommandStore((s) => s.show3DBuildings);
   const show3DTerrain = useCommandStore((s) => s.show3DTerrain);
-  const show3DColumns = useCommandStore((s) => s.show3DColumns);
   const showMartinMvt = useCommandStore((s) => s.showMartinMvt);
   const showSeismicLayer = useCommandStore((s) => s.showSeismicLayer);
   const showPerfHud = useCommandStore((s) => s.showPerfHud);
   const is3DPitch = useCommandStore((s) => s.is3DPitch);
   const toggle3DBuildings = useCommandStore((s) => s.toggle3DBuildings);
   const toggle3DTerrain = useCommandStore((s) => s.toggle3DTerrain);
-  const toggle3DColumns = useCommandStore((s) => s.toggle3DColumns);
   const toggleMartinMvt = useCommandStore((s) => s.toggleMartinMvt);
   const toggleSeismicLayer = useCommandStore((s) => s.toggleSeismicLayer);
   const togglePerfHud = useCommandStore((s) => s.togglePerfHud);
@@ -160,21 +157,6 @@ export function LeftModuleDock() {
         >
           <Mountain className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden md:inline">3B Arazi</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={toggle3DColumns}
-          title="3B Metrik Sütunlarını Aç / Kapat"
-          className={cn(
-            'flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer',
-            show3DColumns
-              ? 'border border-cyan-500/30 bg-cyan-500/15 text-cyan-200'
-              : 'border border-transparent text-slate-400 hover:bg-slate-900/60 hover:text-slate-200',
-          )}
-        >
-          <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden md:inline">3B Sütunlar</span>
         </button>
 
         <button

@@ -1,12 +1,9 @@
 import { useMemo } from 'react';
-import { ColumnLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
-import { MVTLayer } from '@deck.gl/geo-layers';
+import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import type { Layer, PickingInfo } from '@deck.gl/core';
-import { FLAT_GROUND_LAYER_PROPS } from '../deckPrimitives';
 import { getGeometryCentroid } from '../mapGeometry';
 import { clearMapHoverTooltipKinds, setMapHoverTooltip } from '../tooltipStore';
 import { useCommandStore } from '../../store/useCommandStore';
-import { getDistrictMetricValue, MODULE_CONFIGS } from '../../lib/utils';
 import type {
   DistrictFeature,
   DistrictFeatureCollection,
@@ -15,7 +12,6 @@ import type {
   PilotFeatureCollection,
 } from '../../types';
 
-const DISTRICT_TOOLTIP_KINDS = ['district'] as const;
 const SEISMIC_TOOLTIP_KINDS = ['seismic-event'] as const;
 
 interface UseBaseDeckLayersParams {
@@ -32,17 +28,17 @@ export function useBaseDeckLayers({
   seismic,
   isNetworkOverlayMode,
   setMapCursor,
-}: UseBaseDeckLayersParams): { baseLayers: Layer[]; nativeLayersCount: number; nativeEntitiesCount: number } {
-  const activeCitySlug = useCommandStore((s) => s.activeCitySlug);
+}: UseBaseDeckLayersParams): {
+  baseLayers: Layer[];
+  nativeLayersCount: number;
+  nativeEntitiesCount: number;
+} {
   const activeModule = useCommandStore((s) => s.activeModule);
   const selectedDistrictSlug = useCommandStore((s) => s.selectedDistrictSlug);
   const activePilotSlug = useCommandStore((s) => s.activePilotSlug);
   const viewportZoom = useCommandStore((s) => s.viewportZoom);
-  const show3DColumns = useCommandStore((s) => s.show3DColumns);
   const showMartinMvt = useCommandStore((s) => s.showMartinMvt);
   const showSeismicLayer = useCommandStore((s) => s.showSeismicLayer);
-  const timeMachineFrame = useCommandStore((s) => s.timeMachineFrame);
-  const selectDistrict = useCommandStore((s) => s.selectDistrict);
   const flyToTarget = useCommandStore((s) => s.flyToTarget);
 
   const pilotLabels = useMemo(() => {
@@ -61,97 +57,11 @@ export function useBaseDeckLayers({
   }, [pilotNeighborhoods]);
 
   return useMemo(() => {
-    const modCfg = MODULE_CONFIGS[activeModule];
-    const [r, g, b] = modCfg.accentRgb;
     const features: DistrictFeature[] = districts?.features ?? [];
     const baseLayers: Layer[] = [];
     const isCrisisMode = activeModule === 'crisis';
 
-    const columnElevationScale =
-      viewportZoom <= 11.2
-        ? 1
-        : viewportZoom >= 12.9
-          ? 0
-          : Number((1 - (viewportZoom - 11.2) / 1.7).toFixed(3));
-    const columnOpacity =
-      viewportZoom <= 11.8
-        ? 1
-        : viewportZoom >= 12.9
-          ? 0
-          : Number((1 - (viewportZoom - 11.8) / 1.1).toFixed(3));
-
-    if (features.length > 0) {
-      if (show3DColumns && !isNetworkOverlayMode && columnOpacity > 0.01) {
-        baseLayers.push(
-          new ColumnLayer<DistrictFeature>({
-            id: 'district-3d-columns',
-            data: features.filter(
-              (f) => Array.isArray(f.properties?.center) && f.properties.center.length >= 2,
-            ),
-            diskResolution: 6,
-            radius: 340,
-            extruded: true,
-            pickable: true,
-            autoHighlight: true,
-            highlightColor: [56, 189, 248, 95],
-            opacity: columnOpacity,
-            elevationScale: columnElevationScale,
-            coverage: 0.92,
-            material: {
-              ambient: 0.45,
-              diffuse: 0.75,
-              shininess: 64,
-              specularColor: [180, 235, 255],
-            },
-            getPosition: (f) => f.properties.center,
-            getElevation: (f) => {
-              const { normalized } = getDistrictMetricValue(f.properties, activeModule);
-              const pilotBoost = f.properties.is_pilot ? 450 : 0;
-              const timeScale = timeMachineFrame?.domain_scales?.[activeModule] ?? 1;
-              return (480 + normalized * 4800 + pilotBoost) * timeScale;
-            },
-            getFillColor: (f) => {
-              const { normalized } = getDistrictMetricValue(f.properties, activeModule);
-              if (f.properties.slug === selectedDistrictSlug) {
-                return [125, 211, 252, 240];
-              }
-              return [
-                Math.min(255, Math.round(r * (0.55 + normalized * 0.55))),
-                Math.min(255, Math.round(g * (0.55 + normalized * 0.55))),
-                Math.min(255, Math.round(b * (0.55 + normalized * 0.55))),
-                Math.round(165 + normalized * 80),
-              ];
-            },
-            getLineColor: () => [224, 242, 254, 180],
-            updateTriggers: {
-              getElevation: [activeModule, timeMachineFrame?.index],
-              getFillColor: [activeModule, selectedDistrictSlug],
-            },
-            transitions: { getElevation: 650, getFillColor: 450 },
-            onHover: (info: PickingInfo<DistrictFeature>) => {
-              if (info.object?.properties) {
-                setMapCursor(true);
-                setMapHoverTooltip({ x: info.x, y: info.y, kind: 'district', district: info.object.properties });
-              } else {
-                setMapCursor(false);
-                clearMapHoverTooltipKinds(DISTRICT_TOOLTIP_KINDS);
-              }
-            },
-            onClick: (info: PickingInfo<DistrictFeature>) => {
-              const props = info.object?.properties;
-              if (props) selectDistrict(props.slug, props.name, props.center);
-            },
-          }),
-        );
-      }
-    }
-
-    if (
-      (selectedDistrictSlug || activePilotSlug) &&
-      pilotLabels.length > 0 &&
-      viewportZoom >= 12.6 &&
-      viewportZoom < 14.2
-    ) {
+    if ((selectedDistrictSlug || activePilotSlug) && pilotLabels.length > 0 && viewportZoom < 15.2) {
       baseLayers.push(
         new TextLayer({
           id: 'pilot-neighborhood-labels',
@@ -168,21 +78,6 @@ export function useBaseDeckLayers({
           billboard: true,
           characterSet: 'auto',
         }),
-      );
-    }
-
-    if (showMartinMvt) {
-      baseLayers.push(
-        new MVTLayer({
-          ...FLAT_GROUND_LAYER_PROPS,
-          id: 'martin-postgis-mvt',
-          data: `/tiles/mvt_districts/{z}/{x}/{y}?city=${encodeURIComponent(activeCitySlug)}`,
-          minZoom: 4,
-          maxZoom: 16,
-          filled: false,
-          lineWidthMinPixels: 1.5,
-          getLineColor: [52, 211, 153, 210],
-        }) as unknown as Layer,
       );
     }
 
@@ -219,14 +114,23 @@ export function useBaseDeckLayers({
             onHover: (info: PickingInfo<LiveSeismicEvent>) => {
               if (info.object) {
                 setMapCursor(true);
-                setMapHoverTooltip({ x: info.x, y: info.y, kind: 'seismic-event', event: info.object });
+                setMapHoverTooltip({
+                  x: info.x,
+                  y: info.y,
+                  kind: 'seismic-event',
+                  event: info.object,
+                });
               } else {
                 setMapCursor(false);
                 clearMapHoverTooltipKinds(SEISMIC_TOOLTIP_KINDS);
               }
             },
             onClick: (info: PickingInfo<LiveSeismicEvent>) => {
-              if (info.object && Number.isFinite(info.object.lng) && Number.isFinite(info.object.lat)) {
+              if (
+                info.object &&
+                Number.isFinite(info.object.lng) &&
+                Number.isFinite(info.object.lat)
+              ) {
                 flyToTarget({
                   lng: info.object.lng,
                   lat: info.object.lat,
@@ -260,14 +164,14 @@ export function useBaseDeckLayers({
 
     const nativeLayersCount =
       (features.length > 0 ? 1 : 0) +
-      ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length ? 1 : 0);
+      ((selectedDistrictSlug || activePilotSlug) && pilotNeighborhoods?.features?.length ? 1 : 0) +
+      (showMartinMvt ? 1 : 0);
     const nativeEntitiesCount =
       features.length +
       (selectedDistrictSlug || activePilotSlug ? (pilotNeighborhoods?.features?.length ?? 0) : 0);
 
     return { baseLayers, nativeLayersCount, nativeEntitiesCount };
   }, [
-    activeCitySlug,
     activeModule,
     districts,
     pilotNeighborhoods?.features?.length,
@@ -275,13 +179,9 @@ export function useBaseDeckLayers({
     selectedDistrictSlug,
     activePilotSlug,
     viewportZoom,
-    show3DColumns,
     showMartinMvt,
     showSeismicLayer,
-    timeMachineFrame,
-    seismic,
     isNetworkOverlayMode,
-    selectDistrict,
     flyToTarget,
     setMapCursor,
   ]);
