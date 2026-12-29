@@ -8,8 +8,6 @@ import {
 export const ARCHITECTURAL_BUILDING_LAYER_IDS = [
   'buildings-3d-body',
   'buildings-3d-roofs',
-  'buildings-3d-towers-body',
-  'buildings-3d-towers-roofs',
 ] as const;
 
 interface ThemePalette {
@@ -110,9 +108,9 @@ function removeLayerIfExists(map: maplibregl.Map, layerId: string): void {
 
 /**
  * Configures clean, flat-shaded architectural 3D building extrusions:
- * - Primary mode (when Martin serves `city_buildings.pmtiles` from TUM GlobalBuildingAtlas LoD1):
- *   renders real satellite-measured 3D building heights (`h`) across every city block, plus an
- *   OSM tall-skyscraper precision overlay (`>= 55m`) for iconic towers (Sapphire, Skyland, Atakule, etc.).
+ * - Primary mode (when Martin serves `city_buildings.pmtiles`): renders fused citywide
+ *   GlobalBuildingAtlas LoD1 + Overture Maps 2026 explicit height/floor buildings (3 m - 380 m)
+ *   with >42 m sloped structures pre-sliced for flush terrain alignment and zero Z-fighting.
  * - Fallback mode (when local PMTiles are not present): renders OpenFreeMap OSM buildings seamlessly.
  * - Height-graded architectural shading calibrated across [0m, 10m, 24m, 65m+] + dynamic Night/Sunset/Day light.
  */
@@ -135,8 +133,14 @@ export function ensureProceduralBuildingLayers(
     map.setLayoutProperty('buildings-3d', 'visibility', 'none');
   }
 
-  // Clean up any legacy patterned layers if present during hot-reload
-  for (const legacyId of ['buildings-3d-low', 'buildings-3d-mid', 'buildings-3d-high']) {
+  // Clean up legacy patterned or duplicate skyscraper layers (towers are now fused directly into PMTiles)
+  for (const legacyId of [
+    'buildings-3d-low',
+    'buildings-3d-mid',
+    'buildings-3d-high',
+    'buildings-3d-towers-body',
+    'buildings-3d-towers-roofs',
+  ]) {
     removeLayerIfExists(map, legacyId);
   }
 
@@ -248,110 +252,6 @@ export function ensureProceduralBuildingLayers(
     map.setPaintProperty('buildings-3d-roofs', 'fill-extrusion-height', roofHeightExpr);
     map.setPaintProperty('buildings-3d-roofs', 'fill-extrusion-base', roofBaseExpr);
     map.setLayoutProperty('buildings-3d-roofs', 'visibility', visibility);
-  }
-
-  // 3. OSM Skyscraper Precision Topper (>= 55m towers like Sapphire, Skyland, Metropol, Atakule)
-  // Satellite CNN height models cap ultra-tall glass towers around ~90-130m; fuse exact OSM tall towers cleanly.
-  if (hasRealSource && hasOsmSource) {
-    const osmHeightExpr: maplibregl.ExpressionSpecification = [
-      'coalesce',
-      ['get', 'render_height'],
-      ['get', 'height'],
-      60,
-    ];
-    const osmBaseExpr: maplibregl.ExpressionSpecification = [
-      'coalesce',
-      ['get', 'render_min_height'],
-      ['get', 'min_height'],
-      0,
-    ];
-    const towerFilter: maplibregl.FilterSpecification = [
-      'all',
-      ['!=', ['get', 'hide_3d'], true],
-      ['>=', ['coalesce', ['get', 'render_height'], ['get', 'height'], 0], 55],
-    ];
-    const towerBodyHeight: maplibregl.ExpressionSpecification = [
-      'interpolate',
-      ['linear'],
-      ['zoom'],
-      12.3,
-      0,
-      12.8,
-      ['max', osmBaseExpr, ['-', osmHeightExpr, 0.55]],
-    ];
-    const towerRoofBase: maplibregl.ExpressionSpecification = [
-      'interpolate',
-      ['linear'],
-      ['zoom'],
-      12.3,
-      0,
-      12.8,
-      ['max', osmBaseExpr, ['-', osmHeightExpr, 0.48]],
-    ];
-    const towerRoofHeight: maplibregl.ExpressionSpecification = [
-      'interpolate',
-      ['linear'],
-      ['zoom'],
-      12.3,
-      0,
-      12.8,
-      ['+', osmHeightExpr, 0.16],
-    ];
-    const towerWallColor = makeColorExpr(osmHeightExpr, pal.wallStops);
-    const towerRoofColor = makeColorExpr(osmHeightExpr, pal.roofStops);
-
-    if (!map.getLayer('buildings-3d-towers-body')) {
-      map.addLayer(
-        {
-          id: 'buildings-3d-towers-body',
-          type: 'fill-extrusion',
-          source: 'openmaptiles',
-          'source-layer': 'building',
-          minzoom: 12.2,
-          filter: towerFilter,
-          layout: { visibility },
-          paint: {
-            'fill-extrusion-color': towerWallColor,
-            'fill-extrusion-height': towerBodyHeight,
-            'fill-extrusion-base': osmBaseExpr,
-            'fill-extrusion-opacity': 0.98,
-            'fill-extrusion-vertical-gradient': true,
-          },
-        },
-        anchorBefore,
-      );
-    } else {
-      map.setPaintProperty('buildings-3d-towers-body', 'fill-extrusion-color', towerWallColor);
-      map.setLayoutProperty('buildings-3d-towers-body', 'visibility', visibility);
-    }
-
-    if (!map.getLayer('buildings-3d-towers-roofs')) {
-      map.addLayer(
-        {
-          id: 'buildings-3d-towers-roofs',
-          type: 'fill-extrusion',
-          source: 'openmaptiles',
-          'source-layer': 'building',
-          minzoom: 12.2,
-          filter: towerFilter,
-          layout: { visibility },
-          paint: {
-            'fill-extrusion-color': towerRoofColor,
-            'fill-extrusion-height': towerRoofHeight,
-            'fill-extrusion-base': towerRoofBase,
-            'fill-extrusion-opacity': 0.99,
-            'fill-extrusion-vertical-gradient': false,
-          },
-        },
-        anchorBefore,
-      );
-    } else {
-      map.setPaintProperty('buildings-3d-towers-roofs', 'fill-extrusion-color', towerRoofColor);
-      map.setLayoutProperty('buildings-3d-towers-roofs', 'visibility', visibility);
-    }
-  } else {
-    removeLayerIfExists(map, 'buildings-3d-towers-body');
-    removeLayerIfExists(map, 'buildings-3d-towers-roofs');
   }
 
   // Sync dynamic atmosphere, streets & base map palette

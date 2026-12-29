@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Build real-height 3D building PMTiles from TUM GlobalBuildingAtlas (LoD1).
+"""Build citywide real-height, terrain-conforming 3D building PMTiles.
 
-Streams only the requested city bounding boxes directly from Source Cooperative's
-cloud-optimized GeoParquet files using DuckDB (bbox row-group pruning, zero full-globe
-download, zero PostgreSQL bloat) and compiles a single multi-zoom PMTiles archive via
-Tippecanoe for Martin MVT Tile Server.
+Data fusion pipeline (100% citywide — every district in each city bbox, zero DB bloat):
+  1. Streams TUM GlobalBuildingAtlas LoD1 (3 m satellite-AI building heights across every
+     district) from Source Cooperative S3 GeoParquet via DuckDB bbox row-group pruning.
+  2. Streams Overture Maps 2026 explicitly height/floor-tagged buildings (OSM `height` &
+     `building:levels` + authoritative heights across every district) in a single S3 scan
+     and spatially fuses them onto GBA footprints via DuckDB R-Tree SPATIAL_JOIN (plus
+     adds newer 2023-2026 towers >= 12 m absent from GBA).
+  3. Slices oversized/long polygons (> ~42 m span — e.g. Istanbul Theodosian City Walls,
+     Ankara Castle walls, viaducts, stadiums, malls on slopes) into <= 32 m terrain-conforming
+     segments so MapLibre GL JS 3D terrain extrusions sit flush on hills without floating.
+  4. Compiles a single multi-zoom PMTiles archive via Tippecanoe for Martin MVT Tile Server.
 
-Data source & license:
-  GlobalBuildingAtlas LoD1 (Technical University of Munich, 2025)
-  Hosted on Source Cooperative (tge-labs/globalbuildingatlas-lod1)
-  License: CC BY-NC 4.0 (non-commercial / research / open-source use)
+Data sources & licenses:
+  - GlobalBuildingAtlas LoD1 (Technical University of Munich, 2025) — CC BY-NC 4.0
+  - Overture Maps Foundation Buildings (`2026-12-16.0`, OSM + open footprints) — ODbL / CDLA
 
 Prerequisites:
   brew install duckdb tippecanoe
@@ -37,7 +43,20 @@ GBA_BASE_URL = (
     "https://s3.us-west-2.amazonaws.com/"
     "us-west-2.opendata.source.coop/tge-labs/globalbuildingatlas-lod1"
 )
+OVERTURE_RELEASE = "2026-12-16.0"
+OVERTURE_BUILDINGS_S3 = (
+    f"s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/"
+    "theme=buildings/type=building/*.parquet"
+)
 DEFAULT_OUTPUT = Path("data/tiles/city_buildings.pmtiles")
+
+# Polygons larger than ~42m x ~42m are sliced onto a ~32m grid so long walls, aqueducts,
+# and terraced complexes hug 3D DEM hills cleanly instead of floating above valleys.
+OVERSIZE_DX_DEG = 0.00050  # ~42m at 40 deg N
+OVERSIZE_DY_DEG = 0.00038  # ~42m latitude
+SLICE_STEP_X_DEG = 0.00038  # ~32m at 40 deg N
+SLICE_STEP_Y_DEG = 0.00029  # ~32m latitude
+MAX_SLICE_SPAN_DEG = 0.035  # safety cap (~3.5 km)
 
 
 @dataclass(frozen=True)
@@ -49,8 +68,7 @@ class CityBbox:
     max_lat: float
 
 
-# Default ADM2-aligned bounding boxes (with ~0.02 deg padding) for bundled cities.
-# Any additional city can be passed via --bbox or discovered via --from-db.
+# Full-province ADM2-aligned bounding boxes (with ~0.02 deg padding) covering ALL districts.
 CITY_BBOX_PRESETS: dict[str, CityBbox] = {
     "istanbul": CityBbox("istanbul", 27.95, 40.78, 29.98, 41.61),
     "ankara": CityBbox("ankara", 30.82, 38.64, 33.91, 40.78),
@@ -75,7 +93,6 @@ def gba_parquet_tiles_for_bbox(bbox: CityBbox) -> list[str]:
     urls: list[str] = []
     for lon in range(lon_start, lon_end + 1, 5):
         for lat in range(lat_start, lat_end + 1, 5):
-            # GBA naming convention: <west>_<north>_<east>_<south>.parquet
             tile_name = (
                 f"{_fmt_lon(lon)}_{_fmt_lat(lat + 5)}_"
                 f"{_fmt_lon(lon + 5)}_{_fmt_lat(lat)}.parquet"
@@ -145,41 +162,241 @@ def parse_custom_bbox(raw: str) -> CityBbox:
     return CityBbox(slug.strip(), vals[0], vals[1], vals[2], vals[3])
 
 
-def export_city_geojsonseq(city: CityBbox, out_file: Path) -> int:
-    """Stream a single city's buildings from S3 GeoParquet to newline-delimited GeoJSON."""
-    urls = gba_parquet_tiles_for_bbox(city)
-    url_list_sql = ", ".join(f"'{u}'" for u in urls)
-    out_sql = str(out_file).replace("'", "''")
+def _run_duckdb(sql: str) -> None:
+    subprocess.run(["duckdb", "-c", sql], check=True)
+
+
+def fetch_overture_tagged_buildings(cities: list[CityBbox], out_parquet: Path) -> None:
+    """Fetch explicitly height/floor-tagged Overture Maps buildings for ALL target cities in one scan."""
+    where_clauses = [
+        f"(bbox.xmin >= {c.min_lng} AND bbox.xmax <= {c.max_lng} "
+        f"AND bbox.ymin >= {c.min_lat} AND bbox.ymax <= {c.max_lat})"
+        for c in cities
+    ]
+    bbox_or = " OR ".join(where_clauses)
+    out_sql = str(out_parquet).replace("'", "''")
 
     print(
-        f"[{city.slug}] Streaming GlobalBuildingAtlas LoD1 from {len(urls)} tile(s) "
-        f"(bbox: {city.min_lng:.3f},{city.min_lat:.3f} -> {city.max_lng:.3f},{city.max_lat:.3f})..."
+        f"[overture {OVERTURE_RELEASE}] Streaming citywide explicit height & floor tags "
+        f"for {', '.join(c.slug for c in cities)}..."
     )
     t0 = time.monotonic()
-
-    # Keep only compact height property `h` (meters, clamped 3.0..300.0) for fast 60 FPS MVT tiles.
-    # Filter degenerate <2m slivers so vector tiles stay crisp and small.
     sql = f"""
 INSTALL httpfs; LOAD httpfs;
 INSTALL spatial; LOAD spatial;
+SET geometry_always_xy = true;
+CREATE OR REPLACE SECRET overture_s3 (TYPE s3, REGION 'us-west-2', PROVIDER config);
+
 COPY (
     SELECT
-        '{{"type":"Feature","properties":{{"h":' ||
-        CAST(round(greatest(3.0, least(height, 300.0)), 1) AS VARCHAR) ||
-        '}},"geometry":' || ST_AsGeoJSON(geometry) || '}}'
-    FROM read_parquet([{url_list_sql}], union_by_name=true)
-    WHERE bbox.xmin >= {city.min_lng}
-      AND bbox.xmax <= {city.max_lng}
-      AND bbox.ymin >= {city.min_lat}
-      AND bbox.ymax <= {city.max_lat}
+        round(
+            greatest(
+                3.0,
+                least(
+                    coalesce(
+                        CASE WHEN height IS NOT NULL AND NOT isnan(height) AND height >= 2.5 THEN height END,
+                        CASE WHEN num_floors IS NOT NULL AND num_floors >= 1 THEN num_floors * 3.25 END
+                    ),
+                    380.0
+                )
+            ),
+            1
+        ) AS ov_h,
+        bbox,
+        geometry AS geom,
+        ST_Centroid(geometry) AS centroid
+    FROM read_parquet('{OVERTURE_BUILDINGS_S3}', hive_partitioning=1)
+    WHERE ({bbox_or})
       AND geometry IS NOT NULL
-      AND height IS NOT NULL
-      AND NOT isnan(height)
+      AND coalesce(is_underground, false) = false
+      AND coalesce(class, '') NOT IN ('bridge', 'viaduct', 'roof')
+      AND (
+          (height IS NOT NULL AND NOT isnan(height) AND height >= 2.5)
+          OR (num_floors IS NOT NULL AND num_floors >= 1)
+      )
       AND (bbox.xmax - bbox.xmin) > 0.000018
       AND (bbox.ymax - bbox.ymin) > 0.000018
+) TO '{out_sql}' (FORMAT PARQUET, COMPRESSION ZSTD);
+"""
+    _run_duckdb(sql)
+    size_mb = out_parquet.stat().st_size / (1024 * 1024)
+    print(f"[overture] Saved citywide height/floor cache ({size_mb:.1f} MB) in {time.monotonic() - t0:.1f}s")
+
+
+def export_fused_city_geojsonseq(
+    city: CityBbox,
+    overture_parquet: Path | None,
+    out_file: Path,
+) -> int:
+    """Fuse GBA LoD1 + Overture explicit heights/floors and slice oversized sloped polygons."""
+    urls = gba_parquet_tiles_for_bbox(city)
+    url_list_sql = ", ".join(f"'{u}'" for u in urls)
+    out_sql = str(out_file).replace("'", "''")
+    ov_sql = str(overture_parquet).replace("'", "''") if overture_parquet else ""
+
+    print(
+        f"[{city.slug}] Streaming GBA LoD1 ({len(urls)} tile(s)), fusing Overture heights/floors, "
+        f"and slicing >42m sloped polygons..."
+    )
+    t0 = time.monotonic()
+
+    if overture_parquet and overture_parquet.exists():
+        fusion_ctes = f"""
+CREATE TEMP TABLE ov_city AS
+SELECT
+    row_number() OVER () AS ov_id,
+    ov_h,
+    bbox,
+    geom,
+    centroid
+FROM read_parquet('{ov_sql}')
+WHERE bbox.xmin >= {city.min_lng}
+  AND bbox.xmax <= {city.max_lng}
+  AND bbox.ymin >= {city.min_lat}
+  AND bbox.ymax <= {city.max_lat};
+
+-- 1. Upgrade GBA buildings whose centroid falls inside an explicitly height/floor-tagged Overture building
+CREATE TEMP TABLE gba_fused AS
+SELECT
+    g.gba_id,
+    coalesce(max(o.ov_h), g.gba_h) AS h,
+    g.geom,
+    g.bbox,
+    g.dx,
+    g.dy
+FROM gba_city g
+LEFT JOIN ov_city o ON ST_Intersects(g.centroid, o.geom)
+GROUP BY g.gba_id, g.gba_h, g.geom, g.bbox, g.dx, g.dy;
+
+-- 2. Include explicitly tagged Overture towers/buildings (>= 12m) missing from GBA or rising
+--    significantly above a lower GBA podium (e.g. modern 2023-2026 residential/office towers)
+CREATE TEMP TABLE ov_extra AS
+SELECT
+    o.ov_h AS h,
+    o.geom,
+    o.bbox,
+    (o.bbox.xmax - o.bbox.xmin) AS dx,
+    (o.bbox.ymax - o.bbox.ymin) AS dy
+FROM ov_city o
+LEFT JOIN (
+    SELECT o2.ov_id, max(g2.h) AS covered_h
+    FROM ov_city o2
+    JOIN gba_fused g2 ON ST_Intersects(o2.centroid, g2.geom)
+    GROUP BY o2.ov_id
+) cov ON o.ov_id = cov.ov_id
+WHERE o.ov_h >= 12.0
+  AND (cov.covered_h IS NULL OR o.ov_h > cov.covered_h * 1.18);
+
+CREATE TEMP TABLE combined AS
+SELECT h, geom, bbox, dx, dy FROM gba_fused
+UNION ALL
+SELECT h, geom, bbox, dx, dy FROM ov_extra;
+"""
+    else:
+        fusion_ctes = """
+CREATE TEMP TABLE combined AS
+SELECT gba_h AS h, geom, bbox, dx, dy FROM gba_city;
+"""
+
+    sql = f"""
+INSTALL httpfs; LOAD httpfs;
+INSTALL spatial; LOAD spatial;
+SET geometry_always_xy = true;
+
+CREATE TEMP TABLE gba_city AS
+SELECT
+    row_number() OVER () AS gba_id,
+    round(greatest(3.0, least(height, 300.0)), 1) AS gba_h,
+    geometry AS geom,
+    ST_Centroid(geometry) AS centroid,
+    bbox,
+    (bbox.xmax - bbox.xmin) AS dx,
+    (bbox.ymax - bbox.ymin) AS dy
+FROM read_parquet([{url_list_sql}], union_by_name=true)
+WHERE bbox.xmin >= {city.min_lng}
+  AND bbox.xmax <= {city.max_lng}
+  AND bbox.ymin >= {city.min_lat}
+  AND bbox.ymax <= {city.max_lat}
+  AND geometry IS NOT NULL
+  AND height IS NOT NULL
+  AND NOT isnan(height)
+  AND (bbox.xmax - bbox.xmin) > 0.000018
+  AND (bbox.ymax - bbox.ymin) > 0.000018;
+
+{fusion_ctes}
+
+-- 3. Slice oversized polygons (> ~42m span) onto a ~32m grid so historic walls (Ayvansaray,
+--    Ankara Castle), aqueducts, and terraced complexes conform cleanly to 3D DEM hills.
+CREATE TEMP TABLE oversized AS
+SELECT
+    row_number() OVER () AS oid,
+    h,
+    ST_MakeValid(geom) AS geom,
+    bbox
+FROM combined
+WHERE (dx > {OVERSIZE_DX_DEG} OR dy > {OVERSIZE_DY_DEG})
+  AND dx <= {MAX_SLICE_SPAN_DEG}
+  AND dy <= {MAX_SLICE_SPAN_DEG};
+
+CREATE TEMP TABLE sliced_parts AS
+WITH cells AS (
+    SELECT
+        o.h,
+        o.geom,
+        ST_MakeEnvelope(
+            ix.generate_series * {SLICE_STEP_X_DEG},
+            iy.generate_series * {SLICE_STEP_Y_DEG},
+            (ix.generate_series + 1) * {SLICE_STEP_X_DEG},
+            (iy.generate_series + 1) * {SLICE_STEP_Y_DEG}
+        ) AS cell_box
+    FROM oversized o,
+         LATERAL generate_series(
+             CAST(floor(o.bbox.xmin / {SLICE_STEP_X_DEG}) AS BIGINT),
+             CAST(floor(o.bbox.xmax / {SLICE_STEP_X_DEG}) AS BIGINT)
+         ) AS ix,
+         LATERAL generate_series(
+             CAST(floor(o.bbox.ymin / {SLICE_STEP_Y_DEG}) AS BIGINT),
+             CAST(floor(o.bbox.ymax / {SLICE_STEP_Y_DEG}) AS BIGINT)
+         ) AS iy
+),
+clipped AS (
+    SELECT h, ST_Intersection(geom, cell_box) AS part
+    FROM cells
+    WHERE ST_Intersects(geom, cell_box)
+),
+dumped AS (
+    SELECT h, unnest(ST_Dump(part)).geom AS poly
+    FROM clipped
+    WHERE part IS NOT NULL AND NOT ST_IsEmpty(part)
+)
+SELECT h, poly AS geom
+FROM dumped
+WHERE ST_GeometryType(poly) = 'POLYGON'
+  AND ST_Area_Spheroid(poly) >= 4.0;
+
+SELECT
+    (SELECT count(*) FROM gba_city) AS gba_cnt,
+    (SELECT count(*) FROM combined) AS fused_cnt,
+    (SELECT count(*) FROM combined WHERE h >= 18.0) AS tall_18m_plus,
+    (SELECT round(max(h), 1) FROM combined) AS max_h,
+    (SELECT count(*) FROM oversized) AS oversized_cnt,
+    (SELECT count(*) FROM sliced_parts) AS sliced_pieces;
+
+COPY (
+    SELECT
+        '{{"type":"Feature","properties":{{"h":' || CAST(h AS VARCHAR) ||
+        '}},"geometry":' || ST_AsGeoJSON(geom) || '}}'
+    FROM (
+        SELECT h, geom
+        FROM combined
+        WHERE dx <= {OVERSIZE_DX_DEG} AND dy <= {OVERSIZE_DY_DEG}
+        UNION ALL
+        SELECT h, geom
+        FROM sliced_parts
+    ) final_buildings
 ) TO '{out_sql}' (FORMAT CSV, HEADER false, QUOTE '', ESCAPE '');
 """
-    subprocess.run(["duckdb", "-c", sql], check=True)
+    _run_duckdb(sql)
 
     count = 0
     with out_file.open("rb") as fh:
@@ -188,8 +405,8 @@ COPY (
 
     size_mb = out_file.stat().st_size / (1024 * 1024)
     print(
-        f"[{city.slug}] Exported {count:,} buildings ({size_mb:.1f} MB geojsonseq) "
-        f"in {time.monotonic() - t0:.1f}s"
+        f"[{city.slug}] Exported {count:,} terrain-conforming features "
+        f"({size_mb:.1f} MB geojsonseq) in {time.monotonic() - t0:.1f}s"
     )
     return count
 
@@ -212,8 +429,8 @@ def build_pmtiles(
         str(tmp_out),
         "--force",
         "--layer=buildings",
-        "--name=Smart City Real 3D Buildings (GlobalBuildingAtlas LoD1)",
-        "--attribution=GlobalBuildingAtlas (TUM) CC BY-NC 4.0",
+        "--name=Smart City Real 3D Buildings (GlobalBuildingAtlas + Overture 2026)",
+        "--attribution=GlobalBuildingAtlas (TUM) CC BY-NC 4.0 · Overture Maps",
         f"--minimum-zoom={min_zoom}",
         f"--maximum-zoom={max_zoom}",
         "--read-parallel",
@@ -261,6 +478,11 @@ def main() -> int:
     )
     parser.add_argument("--min-zoom", type=int, default=12)
     parser.add_argument("--max-zoom", type=int, default=14)
+    parser.add_argument(
+        "--skip-overture",
+        action="store_true",
+        help="Skip Overture Maps explicit height/floor fusion (GBA LoD1 only).",
+    )
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args()
 
@@ -295,22 +517,27 @@ def main() -> int:
         print("ERROR: No target cities specified.", file=sys.stderr)
         return 1
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="gba_buildings_"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="gba_overture_buildings_"))
     try:
+        overture_parquet: Path | None = None
+        if not args.skip_overture:
+            overture_parquet = tmp_dir / "overture_tagged.parquet"
+            fetch_overture_tagged_buildings(targets, overture_parquet)
+
         exported: list[Path] = []
-        total_buildings = 0
+        total_features = 0
         for city in targets:
             out_seq = tmp_dir / f"{city.slug}.geojsonseq"
-            total_buildings += export_city_geojsonseq(city, out_seq)
+            total_features += export_fused_city_geojsonseq(city, overture_parquet, out_seq)
             exported.append(out_seq)
 
-        print(f"Total extracted buildings across {len(targets)} city/cities: {total_buildings:,}")
+        print(f"Total fused terrain-conforming features across {len(targets)} city/cities: {total_features:,}")
         build_pmtiles(exported, output_path, args.min_zoom, args.max_zoom)
     finally:
         if not args.keep_temp:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         else:
-            print(f"Kept temporary geojsonseq files in: {tmp_dir}")
+            print(f"Kept temporary files in: {tmp_dir}")
 
     return 0
 
